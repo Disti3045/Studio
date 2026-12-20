@@ -23,6 +23,11 @@ DEFAULT_MODEL = "gemini-4-hydrogen"
 DEFAULT_THINKING_LEVEL = "medium"              # "low" | "medium" | "high" | "xhigh"
 DEFAULT_MEDIA_RESOLUTION = "MEDIA_RESOLUTION_MEDIUM"
 DEFAULT_REQUEST_TIMEOUT_MS = 600_000          # 10 min so xhigh reasoning never times out
+MEDIA_RES_OPTIONS = [
+    ("Low", "MEDIA_RESOLUTION_LOW"),
+    ("Medium", "MEDIA_RESOLUTION_MEDIUM"),
+    ("High", "MEDIA_RESOLUTION_HIGH"),
+]
 
 # Free tier: keep both at 0.0 (Dec 2026 paid Standard ref: 1.50 / 7.50)
 INPUT_COST_PER_1M = 0.0
@@ -232,7 +237,7 @@ def process_book(
     delay_seconds: float = 5.0,
     test_first_chunk_only: bool = True,
     model_name: str = DEFAULT_MODEL,
-    thinking_level: str = DEFAULT_THINKING_LEVEL,
+    thinking_level: str | None = DEFAULT_THINKING_LEVEL,
     media_resolution: str = DEFAULT_MEDIA_RESOLUTION,
     max_output_tokens: int = 65536,
     input_cost_per_1m: float = INPUT_COST_PER_1M,
@@ -342,15 +347,24 @@ def process_book(
                 api_key=clean_key,
                 http_options=types.HttpOptions(timeout=DEFAULT_REQUEST_TIMEOUT_MS),
             )
-            gen_config = types.GenerateContentConfig(
-                thinking_config=types.ThinkingConfig(thinking_level=thinking_level),
-                media_resolution=getattr(
+            resolved_media = (
+                getattr(
                     types.MediaResolution,
                     media_resolution,
-                    types.MediaResolution.MEDIA_RESOLUTION_HIGH,
-                ),
-                max_output_tokens=max_output_tokens,
+                    types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
+                )
+                if isinstance(media_resolution, str)
+                else media_resolution
             )
+            config_kwargs: dict[str, Any] = {
+                "media_resolution": resolved_media,
+                "max_output_tokens": max_output_tokens,
+            }
+            if thinking_level and thinking_level.lower() != "off":
+                config_kwargs["thinking_config"] = types.ThinkingConfig(
+                    thinking_level=thinking_level
+                )
+            gen_config = types.GenerateContentConfig(**config_kwargs)
             done_pages = last_processed_page
 
 

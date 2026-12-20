@@ -61,11 +61,15 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QVBoxLayout,
     QWidget,
+    QAbstractSpinBox,
+    QSizePolicy,
 )
 
 from process_book import (
+    DEFAULT_MEDIA_RESOLUTION,
     DEFAULT_MODEL,
     DEFAULT_PROMPT,
+    DEFAULT_THINKING_LEVEL,
     INPUT_COST_PER_1M,
     OUTPUT_COST_PER_1M,
     ProcessCancelledError,
@@ -90,6 +94,12 @@ SHADOW_MARGIN = 16 if USE_TRANSLUCENT_FRAME else 0
 
 PREFER_EXTERNAL_FUSER_EXE = False # True = always launch PDF Fuser.exe externally
 ALLOW_EXTERNAL_CONVERTER = True   # True = load convert_mdpdf.py placed next to .exe
+
+MEDIA_RES_OPTIONS: list[tuple[str, str]] = [
+    ("Low", "MEDIA_RESOLUTION_LOW"),
+    ("Medium", "MEDIA_RESOLUTION_MEDIUM"),
+    ("High", "MEDIA_RESOLUTION_HIGH"),
+]
 
 
 def app_base_dir() -> Path:
@@ -534,19 +544,122 @@ class TitleBar(QFrame):
         self._drag_pos = None
         event.accept()
 
+class CleanComboBox(QComboBox):
+    """QComboBox with a minimal chevron and full-box focus ring (including editable mode)."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedHeight(28)
+
+    def setEditable(self, editable: bool) -> None:
+        super().setEditable(editable)
+        if editable and self.lineEdit() is not None:
+            self.lineEdit().installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if obj is self.lineEdit() and event.type() in (
+            QEvent.Type.FocusIn,
+            QEvent.Type.FocusOut,
+        ):
+            self.setProperty("focused", event.type() == QEvent.Type.FocusIn)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.update()
+        return super().eventFilter(obj, event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cx = self.width() - 14.0
+        cy = self.height() / 2.0
+        if not self.isEnabled():
+            color = QColor("#CBD5E1")
+        elif self.property("focused"):
+            color = QColor("#2563EB")
+        else:
+            color = QColor("#64748B")
+        p.setPen(
+            QPen(
+                color,
+                1.5,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        p.drawLine(QPointF(cx - 4.2, cy - 2.1), QPointF(cx, cy + 2.1))
+        p.drawLine(QPointF(cx, cy + 2.1), QPointF(cx + 4.2, cy - 2.1))
+        p.end()
+
+
+class CleanCheckBox(QCheckBox):
+    """QCheckBox with a painted white checkmark inside a rounded blue box."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(text, parent)
+        self.setFixedHeight(22)
+
+    def sizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        return QSize(16 + 10 + fm.horizontalAdvance(self.text()) + 4, max(22, fm.height() + 4))
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = 16.0
+        rect = QRectF(1.0, (self.height() - box) / 2.0, box, box)
+
+        if self.isChecked():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#2563EB"))
+            p.drawRoundedRect(rect, 4.0, 4.0)
+            p.setPen(
+                QPen(
+                    QColor("#FFFFFF"),
+                    2.0,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
+            p.drawLine(
+                QPointF(rect.left() + 3.9, rect.top() + 8.3),
+                QPointF(rect.left() + 6.9, rect.top() + 11.3),
+            )
+            p.drawLine(
+                QPointF(rect.left() + 6.9, rect.top() + 11.3),
+                QPointF(rect.left() + 12.1, rect.top() + 5.1),
+            )
+        else:
+            p.setPen(QPen(QColor("#CBD5E1"), 1.2))
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawRoundedRect(rect, 4.0, 4.0)
+
+        p.setPen(QColor("#1E293B") if self.isEnabled() else QColor("#94A3B8"))
+        p.setFont(self.font())
+        text_rect = QRectF(box + 9.0, 0.0, self.width() - box - 9.0, self.height())
+        p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        p.end()
+
 
 class StatusBanner(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("statusBanner")
         self.setProperty("kind", "success")
+        self.setFixedHeight(40)
+        sp = self.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.setSizePolicy(sp)
         self.setVisible(False)
         self._target_path: Path | None = None
         self._detail_text = ""
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 8, 8, 8)
+        layout.setContentsMargins(12, 0, 8, 0)
         layout.setSpacing(8)
+
 
         self.icon_lbl = QLabel()
         self.icon_lbl.setFixedSize(18, 18)
@@ -554,6 +667,9 @@ class StatusBanner(QFrame):
 
         self.msg_lbl = QLabel()
         self.msg_lbl.setObjectName("bannerText")
+        self.msg_lbl.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         layout.addWidget(self.msg_lbl, 1)
 
         self.folder_btn = QPushButton("Folder")
@@ -605,7 +721,7 @@ class StatusBanner(QFrame):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _show_details(self) -> None:
-        QMessageBox.information(self.window(), "StudyGuide Studio — Details", self._detail_text)
+        QMessageBox.information(self.window(), "Studio — Details", self._detail_text)
 
 
 # ---------------------------------------------------------------------------
@@ -621,13 +737,13 @@ class BookDropZone(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setAcceptDrops(True)
-        self.setFixedHeight(104)
+        self.setFixedHeight(82)
         self._dragging = False
         self._hovered = False
         self._pdf_path: Path | None = None
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setContentsMargins(12, 8, 12, 8)
 
         self.stack = QStackedWidget()
         outer.addWidget(self.stack)
@@ -664,7 +780,7 @@ class BookDropZone(QWidget):
 
         self.card = QFrame()
         self.card.setObjectName("bookCard")
-        self.card.setFixedHeight(62)
+        self.card.setFixedHeight(56)
         card_layout = QHBoxLayout(self.card)
         card_layout.setContentsMargins(12, 8, 10, 8)
         card_layout.setSpacing(10)
@@ -816,10 +932,11 @@ class UsageTelemetryCard(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("settingsCard")
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(6)
 
         hdr = QHBoxLayout()
         hdr.setSpacing(6)
@@ -853,7 +970,7 @@ class UsageTelemetryCard(QFrame):
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(6)
+        grid.setVerticalSpacing(4)
 
         self._val_labels: dict[str, QLabel] = {}
         metrics = [
@@ -1018,6 +1135,8 @@ class StudyGuideWorker(QThread):
         model_name: str,
         input_cost_per_1m: float,
         output_cost_per_1m: float,
+        thinking_level: str | None = DEFAULT_THINKING_LEVEL,
+        media_resolution: str = DEFAULT_MEDIA_RESOLUTION,
     ):
         super().__init__()
         self._secret_buf = secret_buf
@@ -1032,6 +1151,8 @@ class StudyGuideWorker(QThread):
         self._model_name = model_name
         self._input_cost_per_1m = input_cost_per_1m
         self._output_cost_per_1m = output_cost_per_1m
+        self._thinking_level = thinking_level
+        self._media_resolution = media_resolution
         self._cancel_event = threading.Event()
 
     def request_cancel(self) -> None:
@@ -1061,6 +1182,8 @@ class StudyGuideWorker(QThread):
                 delay_seconds=self._delay_seconds,
                 test_first_chunk_only=self._test_first_chunk_only,
                 model_name=self._model_name,
+                thinking_level=self._thinking_level,
+                media_resolution=self._media_resolution,
                 input_cost_per_1m=self._input_cost_per_1m,
                 output_cost_per_1m=self._output_cost_per_1m,
                 progress_callback=_on_book_progress,
@@ -1477,13 +1600,59 @@ def build_stylesheet() -> str:
         QSpinBox, QDoubleSpinBox, QComboBox {{
             background-color: #FFFFFF;
             border: 1px solid #DCE4EE;
-            border-radius: 8px;
-            padding: 3px 6px;
+            border-radius: 7px;
+            padding: 0px 10px;
+            min-height: 28px;
             font-size: 12px;
             color: #0F172A;
         }}
-        QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
+        QComboBox {{
+            padding: 0px 28px 0px 10px;
+        }}
+        QComboBox QLineEdit {{
+            background: transparent;
+            border: none;
+            padding: 0px;
+            margin: 0px;
+            font-size: 12px;
+            color: #0F172A;
+        }}
+        QSpinBox::up-button, QSpinBox::down-button,
+        QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+            width: 0px;
+            height: 0px;
+            border: none;
+        }}
+        QComboBox::drop-down {{
+            subcontrol-origin: border;
+            subcontrol-position: top right;
+            width: 28px;
+            border: none;
+            background: transparent;
+        }}
+        QComboBox::down-arrow {{
+            image: none;
+            width: 0px;
+            height: 0px;
+        }}
+        QComboBox QAbstractItemView {{
+            background-color: #FFFFFF;
+            border: 1px solid #DCE4EE;
+            border-radius: 8px;
+            padding: 4px;
+            outline: 0;
+            selection-background-color: #EFF6FF;
+            selection-color: #1D4ED8;
+            font-size: 12px;
+            color: #0F172A;
+        }}
+        QSpinBox:focus, QDoubleSpinBox:focus,
+        QComboBox:focus, QComboBox[focused="true"] {{
             border: 1px solid #2563EB;
+        }}
+        QComboBox:disabled {{
+            background-color: #F8FAFC;
+            color: #94A3B8;
         }}
         QCheckBox {{
             font-size: 12px;
@@ -1653,7 +1822,7 @@ class ApiKeyGateWindow(QWidget):
         self._secret_buf = secret_buf
         self._show_key = False
 
-        self.setWindowTitle("StudyGuide Studio — API Key Required")
+        self.setWindowTitle("Studio — API Key Required")
         self.setWindowIcon(app_icon)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         if USE_TRANSLUCENT_FRAME:
@@ -1673,7 +1842,7 @@ class ApiKeyGateWindow(QWidget):
         rl.setSpacing(0)
 
         self.title_bar = TitleBar(
-            self, "StudyGuide Studio", app_icon, initial_pill="KEY REQUIRED"
+            self, "Studio", app_icon, initial_pill="KEY REQUIRED"
         )
         rl.addWidget(self.title_bar)
 
@@ -1826,7 +1995,7 @@ class ApiKeyGateWindow(QWidget):
 
 
 # ---------------------------------------------------------------------------
-# Main StudyGuide Studio Workspace
+# Main Studio Workspace
 # ---------------------------------------------------------------------------
 
 
@@ -1846,14 +2015,14 @@ class StudyGuideWindow(QWidget):
         self._current_state: dict[str, Any] = default_progress_state()
         self._prompt_dirty = False
 
-        self.setWindowTitle("StudyGuide Studio")
+        self.setWindowTitle("Studio")
         self.setWindowIcon(app_icon)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         if USE_TRANSLUCENT_FRAME:
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
-        self.resize(900 + SHADOW_MARGIN * 2, 680 + SHADOW_MARGIN * 2)
-        self.setMinimumSize(780 + SHADOW_MARGIN * 2, 610 + SHADOW_MARGIN * 2)
+        self.resize(920 + SHADOW_MARGIN * 2, 740 + SHADOW_MARGIN * 2)
+        self.setMinimumSize(840 + SHADOW_MARGIN * 2, 725 + SHADOW_MARGIN * 2)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN, SHADOW_MARGIN)
@@ -1867,14 +2036,14 @@ class StudyGuideWindow(QWidget):
         rl.setSpacing(0)
 
         self.title_bar = TitleBar(
-            self, "StudyGuide Studio", app_icon, initial_pill="Ready", show_lock_btn=True
+            self, "Studio", app_icon, initial_pill="Ready", show_lock_btn=True
         )
         self.title_bar.lock_requested.connect(self._on_lock_clicked)
         rl.addWidget(self.title_bar)
 
         body = QVBoxLayout()
-        body.setContentsMargins(22, 16, 22, 8)
-        body.setSpacing(12)
+        body.setContentsMargins(22, 12, 22, 6)
+        body.setSpacing(9)
         rl.addLayout(body, 1)
 
         # ---- Two-Column Upper Workspace ----
@@ -1930,7 +2099,7 @@ class StudyGuideWindow(QWidget):
 
         # Right column: Book, Settings, API Usage & State, Action buttons
         right = QVBoxLayout()
-        right.setSpacing(10)
+        right.setSpacing(7)
 
         self.drop_zone = BookDropZone()
         self.drop_zone.select_requested.connect(self._browse_book_pdf)
@@ -1947,7 +2116,7 @@ class StudyGuideWindow(QWidget):
         self.path_frame = QFrame()
         self.path_frame.setObjectName("inputCapsule")
         self.path_frame.setProperty("focused", False)
-        self.path_frame.setFixedHeight(40)
+        self.path_frame.setFixedHeight(38)
         pl = QHBoxLayout(self.path_frame)
         pl.setContentsMargins(0, 0, 6, 0)
         pl.setSpacing(0)
@@ -1956,7 +2125,7 @@ class StudyGuideWindow(QWidget):
         self.browse_book_btn.setObjectName("capsuleIconBtn")
         self.browse_book_btn.setIcon(make_output_icon("#2563EB"))
         self.browse_book_btn.setIconSize(QSize(18, 18))
-        self.browse_book_btn.setFixedSize(40, 38)
+        self.browse_book_btn.setFixedSize(38, 36)
         self.browse_book_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.browse_book_btn.setToolTip("Select book PDF")
         self.browse_book_btn.clicked.connect(self._browse_book_pdf)
@@ -1975,45 +2144,61 @@ class StudyGuideWindow(QWidget):
         # Compact Run & Cost Rate Settings Card
         settings = QFrame()
         settings.setObjectName("settingsCard")
-        sl = QVBoxLayout(settings)
-        sl.setContentsMargins(12, 10, 12, 10)
-        sl.setSpacing(7)
+        settings.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        sg = QGridLayout(settings)
+        sg.setContentsMargins(12, 8, 12, 8)
+        sg.setHorizontalSpacing(8)
+        sg.setVerticalSpacing(6)
 
-        r1 = QHBoxLayout()
         lbl_chunk = QLabel("Pages / chunk")
         lbl_chunk.setObjectName("settingLabel")
         self.chunk_spin = QSpinBox()
         self.chunk_spin.setRange(1, 60)
         self.chunk_spin.setValue(5)
-        self.chunk_spin.setFixedWidth(60)
+        self.chunk_spin.setFixedHeight(28)
+        self.chunk_spin.setFixedWidth(64)
+
         lbl_delay = QLabel("Delay (s)")
         lbl_delay.setObjectName("settingLabel")
         self.delay_spin = QSpinBox()
         self.delay_spin.setRange(0, 60)
         self.delay_spin.setValue(15)
-        self.delay_spin.setFixedWidth(56)
-        r1.addWidget(lbl_chunk)
-        r1.addStretch(1)
-        r1.addWidget(self.chunk_spin)
-        r1.addSpacing(10)
-        r1.addWidget(lbl_delay)
-        r1.addWidget(self.delay_spin)
-        sl.addLayout(r1)
+        self.delay_spin.setFixedHeight(28)
+        self.delay_spin.setFixedWidth(64)
 
-        r2 = QHBoxLayout()
+        sg.addWidget(lbl_chunk, 0, 0)
+        sg.addWidget(self.chunk_spin, 0, 1)
+        sg.addWidget(lbl_delay, 0, 2)
+        sg.addWidget(self.delay_spin, 0, 3)
+
         lbl_model = QLabel("Model")
         lbl_model.setObjectName("settingLabel")
-        self.model_combo = QComboBox()
+        self.model_combo = CleanComboBox()
         self.model_combo.setEditable(True)
         self.model_combo.addItems([DEFAULT_MODEL, "gemini-3.8-flash"])
         self.model_combo.setCurrentText(DEFAULT_MODEL)
-        self.model_combo.setFixedWidth(182)
-        r2.addWidget(lbl_model)
-        r2.addStretch(1)
-        r2.addWidget(self.model_combo)
-        sl.addLayout(r2)
+        sg.addWidget(lbl_model, 1, 0)
+        sg.addWidget(self.model_combo, 1, 1, 1, 3)
 
-        r3 = QHBoxLayout()
+        lbl_think = QLabel("Thinking")
+        lbl_think.setObjectName("settingLabel")
+        self.thinking_combo = CleanComboBox()
+        self.thinking_combo.setMinimumWidth(90)
+
+        lbl_media = QLabel("Media")
+        lbl_media.setObjectName("settingLabel")
+        self.media_res_combo = CleanComboBox()
+        self.media_res_combo.setMinimumWidth(98)
+        for label, value in MEDIA_RES_OPTIONS:
+            self.media_res_combo.addItem(label, value)
+        default_media_idx = self.media_res_combo.findData(DEFAULT_MEDIA_RESOLUTION)
+        self.media_res_combo.setCurrentIndex(max(0, default_media_idx))
+
+        sg.addWidget(lbl_think, 2, 0)
+        sg.addWidget(self.thinking_combo, 2, 1)
+        sg.addWidget(lbl_media, 2, 2)
+        sg.addWidget(self.media_res_combo, 2, 3)
+
         lbl_in = QLabel("$/1M In")
         lbl_in.setObjectName("settingLabel")
         self.in_rate_spin = QDoubleSpinBox()
@@ -2021,7 +2206,7 @@ class StudyGuideWindow(QWidget):
         self.in_rate_spin.setDecimals(3)
         self.in_rate_spin.setSingleStep(0.05)
         self.in_rate_spin.setValue(INPUT_COST_PER_1M)
-        self.in_rate_spin.setFixedWidth(74)
+        self.in_rate_spin.setFixedHeight(28)
         self.in_rate_spin.setToolTip("Set both rates to 0.000 for free-tier quota tracking")
         self.in_rate_spin.valueChanged.connect(self._on_rates_changed)
 
@@ -2032,27 +2217,34 @@ class StudyGuideWindow(QWidget):
         self.out_rate_spin.setDecimals(3)
         self.out_rate_spin.setSingleStep(0.25)
         self.out_rate_spin.setValue(OUTPUT_COST_PER_1M)
-        self.out_rate_spin.setFixedWidth(74)
+        self.out_rate_spin.setFixedHeight(28)
         self.out_rate_spin.setToolTip(
             "Applies to output + thinking tokens. Set both to 0.000 for free tier."
         )
         self.out_rate_spin.valueChanged.connect(self._on_rates_changed)
 
-        r3.addWidget(lbl_in)
-        r3.addWidget(self.in_rate_spin)
-        r3.addStretch(1)
-        r3.addWidget(lbl_out)
-        r3.addWidget(self.out_rate_spin)
-        sl.addLayout(r3)
+        sg.addWidget(lbl_in, 3, 0)
+        sg.addWidget(self.in_rate_spin, 3, 1)
+        sg.addWidget(lbl_out, 3, 2)
+        sg.addWidget(self.out_rate_spin, 3, 3)
 
-        self.test_only_cb = QCheckBox("Test first chunk only")
+        self.test_only_cb = CleanCheckBox("Test first chunk only")
         self.test_only_cb.setChecked(True)
         self.test_only_cb.setToolTip(
             "Processes only the next single chunk so you can verify formatting before a full run"
         )
-        sl.addWidget(self.test_only_cb)
+        sg.addWidget(self.test_only_cb, 4, 0, 1, 4)
+
+        sg.setColumnStretch(1, 1)
+        sg.setColumnStretch(3, 1)
+
+        self.model_combo.currentTextChanged.connect(self._sync_thinking_options)
+        self._sync_thinking_options(
+            self.model_combo.currentText(), preferred=DEFAULT_THINKING_LEVEL
+        )
 
         right.addWidget(settings)
+
 
         # API Usage & Incremental State Card
         self.usage_card = UsageTelemetryCard()
@@ -2070,7 +2262,7 @@ class StudyGuideWindow(QWidget):
         self.fuse_btn.setObjectName("secondaryBtn")
         self.fuse_btn.setIcon(make_merge_icon("#334155"))
         self.fuse_btn.setIconSize(QSize(15, 15))
-        self.fuse_btn.setFixedHeight(44)
+        self.fuse_btn.setFixedHeight(40)
         self.fuse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fuse_btn.clicked.connect(self._open_fuser)
         actions_row.addWidget(self.fuse_btn, 4)
@@ -2079,7 +2271,7 @@ class StudyGuideWindow(QWidget):
         self.process_btn.setObjectName("primaryBtn")
         self.process_btn.setIcon(make_play_icon("#FFFFFF"))
         self.process_btn.setIconSize(QSize(13, 13))
-        self.process_btn.setFixedHeight(44)
+        self.process_btn.setFixedHeight(40)
         self.process_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.process_btn.clicked.connect(self._on_process_or_stop)
         actions_row.addWidget(self.process_btn, 6)
@@ -2119,14 +2311,14 @@ class StudyGuideWindow(QWidget):
 
         self.out_folder_btn = QPushButton("OUTPUT FOLDER")
         self.out_folder_btn.setObjectName("secondaryBtn")
-        self.out_folder_btn.setFixedHeight(46)
+        self.out_folder_btn.setFixedHeight(42)
         self.out_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.out_folder_btn.clicked.connect(self._open_output_folder)
         footer.addWidget(self.out_folder_btn, 4)
 
         self.open_result_btn = QPushButton("OPEN RESULT")
         self.open_result_btn.setObjectName("primaryBtn")
-        self.open_result_btn.setFixedHeight(46)
+        self.open_result_btn.setFixedHeight(42)
         self.open_result_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_result_btn.setEnabled(False)
         self.open_result_btn.clicked.connect(self._open_result)
@@ -2145,6 +2337,31 @@ class StudyGuideWindow(QWidget):
         self._load_prompt_from_disk()
         self._autoload_default_book()
         self._refresh_controls()
+
+    def _sync_thinking_options(
+        self, model_name: str, *, preferred: str | None = None
+    ) -> None:
+        name = model_name.strip().lower()
+        current = preferred if preferred is not None else self.thinking_combo.currentText()
+        if "hydrogen" in name:
+            levels = ["low", "medium", "high", "xhigh"]
+        elif "flash-lite" in name:
+            levels = ["off"]
+        else:
+            levels = ["low", "medium", "high"]
+
+        self.thinking_combo.blockSignals(True)
+        self.thinking_combo.clear()
+        self.thinking_combo.addItems(levels)
+        if current in levels:
+            self.thinking_combo.setCurrentText(current)
+        elif "high" in levels:
+            self.thinking_combo.setCurrentText("high")
+        else:
+            self.thinking_combo.setCurrentIndex(0)
+        self.thinking_combo.setEnabled(levels != ["off"])
+        self.thinking_combo.blockSignals(False)
+
 
     def paintEvent(self, event) -> None:
         if USE_TRANSLUCENT_FRAME:
@@ -2517,6 +2734,8 @@ class StudyGuideWindow(QWidget):
             delay_seconds=float(self.delay_spin.value()),
             test_first_chunk_only=self.test_only_cb.isChecked(),
             model_name=self.model_combo.currentText().strip() or DEFAULT_MODEL,
+            thinking_level=self.thinking_combo.currentText() or None,
+            media_resolution=self.media_res_combo.currentData() or DEFAULT_MEDIA_RESOLUTION,
             input_cost_per_1m=self.in_rate_spin.value(),
             output_cost_per_1m=self.out_rate_spin.value(),
         )
@@ -2621,6 +2840,10 @@ class StudyGuideWindow(QWidget):
         self.chunk_spin.setEnabled(not busy)
         self.delay_spin.setEnabled(not busy)
         self.model_combo.setEnabled(not busy)
+        self.thinking_combo.setEnabled(
+            (not busy) and self.thinking_combo.currentText() != "off"
+        )
+        self.media_res_combo.setEnabled(not busy)
         self.in_rate_spin.setEnabled(not busy)
         self.out_rate_spin.setEnabled(not busy)
         self.test_only_cb.setEnabled(not busy)
