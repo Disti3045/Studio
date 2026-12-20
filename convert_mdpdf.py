@@ -189,8 +189,24 @@ def sanitize_mermaid_source(source: str) -> str:
 
     text = _MMD_BRACKET_LABEL_RE.sub(_fix_rect_node, text)
 
-    return text
+    # 4. Fix nested unescaped brackets/quotes inside already-quoted node labels
+    def _fix_nested_quotes(m: re.Match[str]) -> str:
+        node_id, inner = m.group(1), m.group(2)
+        if node_id.lower() in {"subgraph", "click", "style"}:
+            return m.group(0)
+        if "-->" in inner or "---" in inner:
+            return m.group(0)
+        cleaned = inner.replace('["', '(').replace('"]', ')').replace('"', "'")
+        return f'{node_id}["{_sanitize_mermaid_label(cleaned)}"]'
 
+    text = re.sub(
+        r'(\b[A-Za-z_][A-Za-z0-9_]*)\["([^\n]+)"\](?=\s*(?:$|-->|---|;|[|&]))',
+        _fix_nested_quotes,
+        text,
+        flags=re.MULTILINE,
+    )
+
+    return text
 
 def _normalize_markdown_layout(md_text: str) -> str:
     """
@@ -800,36 +816,41 @@ code {{
   font-size: inherit;
 }}
 
-/* ---- Mermaid Diagram Cards (Atomic, No Label Clipping) ---- */
+/* ---- Mermaid Diagram Cards (Centered labels, proportional sizing) ---- */
 .mermaid-card {{
-  margin: 0.9em 0 1.0em 0;
-  padding: 14px 16px;
+  margin: 0.7em auto 0.85em auto;
+  padding: 10px 12px;
   background: #FFFFFF;
   border: 1px solid var(--border);
   border-radius: 10px;
   text-align: center;
-  overflow: visible;
+  overflow: hidden;
   break-inside: avoid;
   page-break-inside: avoid;
 }}
 
 .mermaid-card svg {{
-  max-width: 100% !important;
-  max-height: 225mm;
-  height: auto !important;
-  width: auto !important;
   display: block;
   margin: 0 auto;
-  overflow: visible !important;
+  max-width: 100% !important;
+  max-height: 125mm !important;
+  width: auto !important;
+  height: auto !important;
 }}
 
 .mermaid-card foreignObject {{
   overflow: visible !important;
 }}
 
-.mermaid-card .nodeLabel {{
-  padding: 2px 6px;
-  line-height: 1.32;
+.mermaid-card .nodeLabel,
+.mermaid-card .edgeLabel {{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.25;
+  padding: 1px 4px;
+  font-family: "Inter", "Segoe UI", "Ubuntu", "Noto Sans", sans-serif;
 }}
 
 .mermaid-error {{
@@ -973,17 +994,17 @@ def _build_html_document(
               lineColor: "#475569",
               secondaryColor: "#F8FAFC",
               tertiaryColor: "#FFFFFF",
-              fontSize: "13px"
+              fontSize: "11px"
             }},
             flowchart: {{
-              useMaxWidth: true,
-              htmlLabels: false,
+              useMaxWidth: false,
+              htmlLabels: true,
               curve: "basis",
-              nodeSpacing: 42,
-              rankSpacing: 48,
-              padding: 14
+              nodeSpacing: 24,
+              rankSpacing: 30,
+              padding: 8
             }},
-            sequence: {{ useMaxWidth: true }}
+            sequence: {{ useMaxWidth: false }}
           }});
 
           for (let i = 0; i < blocks.length; i++) {{
@@ -997,12 +1018,26 @@ def _build_html_document(
               const svg = card.querySelector("svg");
               if (svg) {{
                 svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-                svg.removeAttribute("height");
+                const vb = svg.getAttribute("viewBox");
+                if (vb) {{
+                  const parts = vb.trim().split(/[\\s,]+/).map(Number);
+                  if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {{
+                    const natW = parts[2];
+                    const natH = parts[3];
+                    // Prevent tiny diagrams from blowing up, and keep tall ones within 125mm
+                    const maxPxW = card.clientWidth - 24;
+                    const maxPxH = 472; // ~125mm at 96dpi
+                    const scale = Math.min(1, maxPxW / natW, maxPxH / natH);
+                    svg.style.width = Math.round(natW * scale) + "px";
+                    svg.style.height = Math.round(natH * scale) + "px";
+                  }}
+                }}
                 svg.style.maxWidth = "100%";
-                svg.style.maxHeight = "225mm";
-                svg.style.height = "auto";
-                svg.style.overflow = "visible";
+                svg.style.maxHeight = "125mm";
+                svg.style.margin = "0 auto";
+                svg.style.display = "block";
               }}
+
             }} catch (err) {{
               window.__MERMAID_ERRORS += 1;
               // Clean up any orphan element Mermaid may have injected into document.body
@@ -1218,4 +1253,3 @@ def _cli() -> None:
 
 if __name__ == "__main__":
     _cli()
-    
