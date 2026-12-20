@@ -1,0 +1,63 @@
+# Complete Study Guide
+
+<!-- Source: fused_20261219_235833.pdf | Total Pages at Init: 310 | Model: gemini-3.8-flash -->
+
+<!-- Pages 1–5 -->
+
+## Modulo: Principi e Variabili del Project Management
+
+---
+
+### 1. Definizione di "Progetto"
+
+Un progetto non nasce casualmente (es. grandi opere storiche come acquedotti romani, piramidi, Colosseo), ma richiede pianificazione, organizzazione e controllo.
+
+*   **Definizione PMI (Project Management Institute):**
+    *   *Iniziativa temporanea* intrapresa per creare un *prodotto o servizio unico*.
+*   **Definizione HBS (Harvard Business School - Manuale di PM):**
+    *   Un’*unica serie di attività* volta a produrre un *risultato definito*, con una precisa *data di inizio e fine* ed una precisa *allocazione di risorse*.
+*   **Definizione R. D. Archibald:**
+    *   Un’*impresa complessa, unica*, di *durata predeterminata*, rivolta al raggiungimento di un *obiettivo chiaro e predefinito* mediante un processo continuo di *pianificazione e controllo* di *risorse differenziate*, sottoposta a vincoli interdipendenti di **costi-tempi-qualità**.
+*   **Sintesi Operativa:**
+    *   Insieme di attività complesse e interrelate.
+    *   Obiettivo ben definito raggiunto tramite sforzi sinergici e coordinati.
+    *   Orizzonte temporale predeterminato.
+    *   Impiego di risorse umane e finanziarie definite.
+
+---
+
+### 2. Le Variabili Gestionali del Project Management (Il Triplo Vincolo Esteso)
+
+Nel Project Management, il successo è determinato dal bilanciamento dinamico di quattro variabili cardine tra loro interdipendenti.
+
+```mermaid
+graph TD
+    subgraph Triangolo di Vincolo
+        Q((Qualità / Obiettivo))
+        C((Costo / Budget))
+        T((Tempo / Durata))
+        R((Risorse / Vincoli))
+    end
+
+    Q <--> T
+    T <--> C
+    C <--> Q
+    
+    R <--> Q
+    R <--> C
+    R <--> T
+```
+
+#### Descrizione del Modello Grafico (Tetraedro/Triangolo delle Variabili)
+*   **Vertici Esterni (Vincoli Primari):**
+    1.  **Qualità (Obiettivo):** Specifiche tecniche, requisiti e deliverable attesi.
+    2.  **Costo (Budget):** Risorse finanziarie complessive stanziate.
+    3.  **Tempo (Durata):** Orizzonte temporale, milestone e data di scadenza finale.
+*   **Elemento Centrale (Fattore Abilitante e Vincolo):**
+    4.  **Risorse:** Umane, tecnologiche e materiali necessarie per eseguire le attività connesse a ciascun vertice.
+*   **Core Takeaway:** Ogni variazione su una variabile comporta un impatto diretto sulle altre (es. ridurre il *Tempo* richiede un aumento del *Costo* o delle *Risorse*, oppure una riduzione della *Qualità/Ambito*).
+
+> **[IMAGE NEEDED - Page 4: Triangolo delle variabili di Project Management con Qualità, Costo, Tempo e Risorse al centro]**
+
+---
+

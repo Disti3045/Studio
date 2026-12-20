@@ -1,0 +1,10 @@
+{
+  "last_processed_page": 5,
+  "api_usage": {
+    "total_requests": 1,
+    "total_input_tokens": 5781,
+    "total_output_tokens": 1134,
+    "total_thinking_tokens": 933,
+    "estimated_cost_usd": 0.0
+  }
+}
