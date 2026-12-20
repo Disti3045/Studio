@@ -9,7 +9,7 @@ Designed for large documents, Studio processes textbooks in manageable page chun
 The resulting study guides feature rendered LaTeX mathematics, vector Mermaid diagrams, formatted code blocks, repeating table headers, and carefully controlled page breaks.
 
 ---
-<img width="2304" height="1728" alt="program_screenshot" src="https://github.com/user-attachments/assets/4716d574-b541-4b98-b2bc-8a19b44fcdeb" />
+<img width="2688" height="1512" alt="program_screenshot2" src="https://github.com/user-attachments/assets/08ebe3bd-f898-4394-a2cc-8864108d9a91" />
 
 ## How It Works
 

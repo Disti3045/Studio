@@ -3128,3 +3128,447 @@ graph TD
 
 ---
 
+<!-- Pages 276–280 -->
+
+### Output, Responsabilità e Processi del Project Risk Management (PRM)
+
+#### 1. Output dei Processi di PRM (Deliverable)
+Ogni fase del processo di gestione dei rischi produce specifici output documentali:
+* **Pianificazione della gestione dei rischi**: Piano di *risk management*.
+* **Identificazione dei rischi**: Registro dei rischi.
+* **Analisi qualitativa dei rischi**: Lista di priorità dei rischi (ordinati da estremi a bassi).
+* **Analisi quantitativa dei rischi**: Analisi della probabilità del progetto di raggiungere gli obiettivi di tempo e costo.
+* **Pianificazione della risposta ai rischi**: Piano di risposta e mitigazione.
+* **Monitoraggio e controllo dei rischi**: Piano di valutazione e correttivo, aggiornamento del piano di risposta e della checklist di identificazione per i futuri progetti.
+> ⚠️ **Regola fondamentale**: Il processo di gestione dei rischi deve essere eseguito **continuamente dall’inizio alla fine del progetto**.
+
+---
+
+#### 2. Matrice di Responsabilità (RACI) nei Processi di PRM
+La ripartizione dei ruoli chiave nei processi di risk management segue questa distribuzione (Legenda: **R** = Responsabilità, **S** = Supporto, **A** = Approvazione):
+* **Pianificazione della gestione**: Project Manager (**R**); Sponsor, Program Manager, Assistant PM, Manager funzionale e Task manager (**S**).
+* **Identificazione**: Project Manager (**A**); Manager funzionale e Task manager (**R**); Sponsor, Program Manager, Assistant PM (**S**).
+* **Analisi qualitativa**: Project Manager (**R**); Assistant PM, Manager funzionale, Task manager (**S**).
+* **Analisi quantitativa**: Project Manager (**A**); Manager funzionale e Task manager (**R**); Assistant PM (**S**).
+* **Pianificazione della risposta**: Project Manager (**R, A**); Sponsor, Program Manager, Assistant PM (**S**).
+* **Monitoraggio e controllo**: Project Manager (**R, A**); Sponsor e Program manager (**R**); Manager funzionale e Task manager (**R, A**); Assistant PM (**S**).
+
+---
+
+#### 3. Flusso del Risk Assessment e Gestione dei Rischi
+Il processo si sviluppa in sequenza logica, distinguendo le fasi di valutazione (*Risk Assessment*) da quelle di risposta e controllo:
+
+```mermaid
+graph TD
+S1["STEP 1: Pianificazione del Risk Management"] --> S2["STEP 2: Identificazione dei Rischi"]
+S2 --> S3["STEP 3: Analisi Qualitativa dei Rischi"]
+S3 --> D1{"Necessaria analisi quantitativa?"}
+D1 -- "SI" --> S4["STEP 4: Analisi Quantitativa dei Rischi"]
+D1 -- "NO" --> S5["STEP 5: Pianificazione Risposta ai Rischi"]
+S4 --> S5
+S5 --> S6["STEP 6: Monitoraggio e Controllo dei Rischi"]
+subgraph RA ["RISK ASSESSMENT"]
+    S1
+    S2
+    S3
+    D1
+    S4
+end
+```
+
+---
+
+#### 4. Origine dei Rischi di Progetto
+I possibili rischi derivano principalmente da due macro-aree:
+1. **Caratteristiche dell'output**:
+   * Contenuto di innovazione tecnica e tecnologica.
+   * Prestazioni attese troppo elevate.
+   * Basso dettaglio delle specifiche.
+   * Integrazione complessa con altri progetti.
+2. **Gestione del progetto stesso**:
+   * Sottostima di costi e tempi.
+   * Sopravalutazione delle capacità dei fornitori.
+   * Inesperienza delle risorse impiegate.
+   * Errata valutazione dei carichi di lavoro sulle risorse.
+
+---
+
+#### 5. Tecniche di Raccolta delle Informazioni per l'Identificazione
+* **Brainstorming**: Sessioni di gruppo con un insieme multidisciplinare di esperti esterni, guidati da un mediatore per stilare un elenco esaustivo categorizzato per gravità.
+* **Tecnica Delphi**: Partecipazione anonima di un panel di esperti tramite questionari iterativi somministrati da un moderatore. Riduce la parzialità dei dati e impedisce influenze gerarchiche.
+* **Interviste**: Colloqui mirati con membri del gruppo di progetto, stakeholder ed esperti della materia.
+* **Diagrammi causa-effetto (Ishikawa / lisca di pesce)**: Strumenti per identificare contemporaneamente i rischi (effetti) e le cause profonde che possono determinarli.
+
+---
+
+<!-- Pages 281–285 -->
+
+### Sezione 5: La gestione dei rischi (Continua)
+
+### Tecniche di Raccolta e Registrazione dei Rischi (Pagina 20)
+
+*   **SWOT Analysis:** Analisi dei punti di forza (*Strengths*), debolezze (*Weaknesses*), opportunità (*Opportunities*) e minacce (*Threats*). Consente di avere una visione globale del progetto, ampliando la gamma dei rischi presi in considerazione.
+*   **Registro dei Rischi (*Risk Register*):** Documento chiave che cataloga ogni rischio attraverso: codice, categoria, descrizione, impatto sul progetto, possibili cause, prossimità temporale, probabilità di occorrenza, gravità, responsabile, potenziali risposte e status.
+*   **Database dei Rischi:** Costituisce un importante patrimonio storico intangibile per l'impresa.
+
+```mermaid
+graph TD
+    A["SWOT Analysis"] --> B["Registro dei Rischi (Risk Register)"]
+    B --> C["Database dei Rischi"]
+```
+
+---
+
+### Il Processo di Risk Assessment e Analisi Qualitativa (Pagine 21-22)
+
+Il **Risk Assessment** si articola nei seguenti step sequenziali:
+
+```mermaid
+graph TD
+    S1["Step 1: Pianificazione del Risk Management"] --> S2["Step 2: Identificazione dei Rischi"]
+    S2 --> S3["Step 3: Analisi Qualitativa dei Rischi"]
+    S3 --> D{"È necessaria l'analisi quantitativa?"}
+    D -->|SI| S4["Step 4: Analisi Quantitativa dei Rischi"]
+    D -->|NO| S5["Step 5: Pianificazione della Risposta ai Rischi"]
+    S4 --> S5
+    S5 --> S6["Step 6: Monitoraggio e Controllo dei Rischi"]
+```
+
+*   **Risk Quotation:** Prevede tre attività fondamentali:
+    *   Redazione di una **scala delle priorità di rischio** basata sulla risk analysis.
+    *   Definizione di un **limite di rischio massimo accettabile**.
+    *   Costruzione delle **matrici probabilità/impatto**.
+*   **Variabili dell'Analisi Qualitativa:** Il rischio viene valutato combinando:
+    1. La **severità delle conseguenze** (*magnitudo*).
+    2. La **frequenza di accadimento** (*probabilità*) dell'evento rischioso.
+*   *Nota chiave:* Il rischio consiste nel mancato (o mutato) conseguimento delle prestazioni del progetto.
+
+---
+
+### Costruzione e Esempio della Matrice Probabilità/Impatto (Pagine 23-24)
+
+*   **Origine della Probabilità:** I rischi di progetto derivano da condizioni ricorrenti (analizzate con metodi oggettivi) o non-ricorrenti (analizzate con metodi soggettivi) per stimare la probabilità dell'evento.
+
+```mermaid
+graph TD
+    RP["Rischi di Progetto"] --> CR["Condizioni Ricorrenti"]
+    RP --> CNR["Condizioni Non-Ricorrenti"]
+    CR --> AO["Analisi Oggettive"]
+    CNR --> AS["Analisi Soggettive"]
+    AO --> PROB["Probabilità dell'Evento"]
+    AS --> PROB
+```
+
+> **[IMAGE NEEDED - Page 4: Schema della matrice bidimensionale probabilità/impatto con punteggi numerici da 9 a 81 e barra di classificazione del rischio da basso a estremo]**
+
+> **[IMAGE NEEDED - Page 5: Esempio di matrice 5x5 Likelihood/Impact colorata e tabelle di correlazione per livello d'impatto, probabilità di occorrenza in percentuale e incremento dei costi in euro]**
+
+---
+
+<!-- Pages 286–290 -->
+
+### Valutazione dell'Impatto dei Rischi sugli Obiettivi di Progetto
+
+* **Scala di Impatto (1–16):** Misura l'entità del danno su tre dimensioni chiave:
+  * **Tempo:** Da scostamenti trascurabili (**1**) a ritardi che superano l'anno fiscale (**16**).
+  * **Costo:** Da aumenti trascurabili (**1**) a incrementi di costo superiori al 20% (**16**).
+  * **Scope:** Da riduzioni di ambito appena percepibili (**1**) a uno scope che non soddisfa affatto le necessità e gli scopi del progetto (**16**).
+
+> **[IMAGE NEEDED - Page 1: Tabella di valutazione dell'impatto dei rischi su tempo, costo e scope]**
+
+---
+
+### Matrice Probabilità-Impatto (P-I)
+
+* **Matrice P-I (Impatto Positivo e Negativo):**
+  * **Assi:** **Probabilità** (verticale, dal 10% al 90%) vs **Impatto sui costi** (orizzontale, suddiviso in impatti positivi e negativi).
+  * **Categorie di impatto:** Da *eccezionale* / *molto significativo* (positivo) a *disastroso* / *<1%* a *>20%* (negativo).
+  * **Aree di rischio:** 
+    * **Verde:** Rischio basso/accettabile.
+    * **Arancione/Pesca:** Rischio moderato.
+    * **Rosso:** Rischio critico/elevato.
+
+> **[IMAGE NEEDED - Page 2: Matrice Probabilità-Impatto per impatti positivi e negativi sui costi]**
+
+---
+
+### Fasi del Project Risk Management
+
+Il processo si articola in 6 step sequenziali, dove i primi 4 costituiscono il blocco di **Risk Assessment**:
+
+```mermaid
+graph TD
+    s1["STEP 1: Pianificazione del Risk Management"] --> s2["STEP 2: Identificazione dei Rischi"]
+    s2 --> s3["STEP 3: Analisi Qualitativa dei Rischi"]
+    s3 --> dec{"È necessaria l'analisi quantitativa?"}
+    dec -->|"SI"| s4["STEP 4: Analisi Quantitativa dei Rischi"]
+    s4 --> s5["STEP 5: Pianificazione della Risposta ai Rischi"]
+    dec -->|"NO"| s5
+    s5 --> s6["STEP 6: Monitoraggio e Controllo dei Rischi"]
+```
+
+---
+
+### Analisi Quantitativa dei Rischi (Step 4)
+
+* **Finalità:** Quantificare l'impatto economico sui costi di progetto derivante da eventi negativi, includendo i benefici delle azioni correttive.
+* **Approccio:** Valuta i benefici delle azioni di mitigazione mediante il confronto **ex-ante** ed **ex-post** del valore atteso del rischio.
+* **Strumenti principali:** **FMEA** (Failure Mode and Effects Analysis) e **PERT** (Program Evaluation and Review Technique) per:
+  * Simulare i risultati del progetto e le relative probabilità.
+  * Stimare obiettivi realistici di costo, tempo e qualità.
+  * Quantificare l'impatto economico degli eventi negativi.
+  * Ottimizzare il processo decisionale del *Project Manager*.
+* **Nota critica:** L'esperienza manageriale rende spesso superflua l'analisi quantitativa per definire risposte efficaci ed efficienti.
+
+---
+
+### Diagramma Tornado (Analisi di Sensibilità)
+
+* **Funzione:** Visualizza l'impatto delle singole variabili di progetto sul **VAN (Valore Attuale Netto)** attraverso scenari *Low*, *Normal* e *High*.
+* **Variabili chiave analizzate:** Investimento iniziale, Leasing, Prezzo (€/ora), Costo (€/Mm), Costo Parcheggio, Utilizzo ore/mese e % Crescita Annua.
+
+> **[IMAGE NEEDED - Page 5: Tabella di dati per il Diagramma Tornado con scenari Low, Normal e High]**
+
+---
+
+<!-- Pages 291–295 -->
+
+### Analisi di Sensibilità e Diagramma Tornado
+
+Il **Diagramma Tornado** è uno strumento grafico utilizzato nell'analisi di sensibilità quantitativa per valutare l'impatto di diverse variabili di input sul **VAN (Valore Attuale Netto)** di un progetto.
+
+> **[IMAGE NEEDED - Page 1: Diagramma Tornado che mostra la sensibilità del VAN a diverse variabili come utilizzo ore/mese, prezzo orario, leasing auto, investimento iniziale, costo parcheggi, crescita annua e costo al km]**
+
+#### Elementi chiave del grafico:
+* **Assi e Variabili:** Sull'asse orizzontale è rappresentato il VAN in migliaia di euro (da -€2.047 a +€2.047). Sull'asse verticale sono elencate le variabili di input chiave del progetto.
+* **Valori Low / High:** Ciascuna barra orizzontale mostra l'intervallo di variazione del VAN quando un parametro passa dal suo valore minimo ("Low", in azzurro) al suo valore massimo ("High", in blu scuro).
+* **Fattore di impatto principale:** La variabile **"Utilizzo ore/mese"** ha la barra più ampia (da 5 a 9,96), dimostrando di essere il fattore critico con la maggiore influenza sul VAN complessivo. Le variabili successive (prezzo orario, leasing, investimento iniziale) presentano un impatto decrescente.
+
+---
+
+### Valore Monetario Atteso (Expected Monetary Value - EMV)
+
+L'**EMV** è il valore atteso calcolato come media ponderata dei possibili risultati, ciascuno moltiplicato per la sua probabilità di accadimento ($EMV = \sum (Valore \times Probabilità)$). Viene impiegato nei **Decision Tree** (alberi delle decisioni) per confrontare percorsi decisionali alternativi in condizioni di incertezza.
+
+#### Schema dell'Albero delle Decisioni (EMV)
+
+```mermaid
+graph LR
+A["Definizione della decisione"] --> B1["Sviluppo radicale (200M €)"]
+A --> B2["Sviluppo incrementale (100M €)"]
+B1 --> C1["Alta domanda (360M €) [60%]"]
+B1 --> C2["Bassa domanda (180M €) [40%]"]
+C1 --> D1["160M €"]
+C2 --> D2["-20M €"]
+B2 --> C3["Alta domanda (200M €) [60%]"]
+B2 --> C4["Bassa domanda (80M €) [40%]"]
+C3 --> D3["100M €"]
+C4 --> D4["-20M €"]
+```
+
+#### Calcolo dei Valori Attesi (EMV):
+* **Sviluppo Radicale:**  
+  $\text{EMV} = 0,60 \times (160\text{M €}) + 0,40 \times (-20\text{M €}) = \mathbf{88\text{ M €}}$
+* **Sviluppo Incrementale:**  
+  $\text{EMV} = 0,60 \times (100\text{M €}) + 0,40 \times (-20\text{M €}) = \mathbf{52\text{ M €}}$
+* **Decisione ottimale:** Scegliere lo **Sviluppo Radicale** poiché offre un EMV superiore (€88M vs €52M).
+
+---
+
+### Esercitazione Pratica EMV: Gestione del Rischio in Agricoltura
+
+#### Traccia del Problema:
+* **Produzione:** 100.000 quintali di pesche.
+* **Prezzo standard (Mercato):** 15,00 €/quintale (frutta di alta qualità).
+* **Rischio:** Gelate precoci che danneggiano il raccolto, costringendo a venderlo a 3,00 €/quintale (al conservificio).
+* **Probabilità di gelata (Dati Ministeriali):** **20% (0,2)** anziché il 60% ipotizzato empiricamente dall'agricoltore.
+* **Opzione Assicurazione:** Costo di **200.000 €**, garantisce un prezzo di acquisto di **10,00 €/quintale** per l'intero raccolto (indipendentemente da gelata o tempo buono).
+
+---
+
+#### Albero delle Decisioni ed EMV (Con probabilità corretta al 20%)
+
+```mermaid
+graph LR
+A["Assicurazione?"] --> B1["Sì (Costo: 200.000 €)"]
+A --> B2["No (Costo: 0 €)"]
+B1 --> C1["Gelata [0,2]"]
+B1 --> C2["Tempo buono [0,8]"]
+C1 --> D1["800.000 €"]
+C2 --> D2["800.000 €"]
+B2 --> C3["Gelata [0,2]"]
+B2 --> C4["Tempo buono [0,8]"]
+C3 --> D3["300.000 €"]
+C4 --> D4["1.500.000 €"]
+```
+
+#### Calcoli Analitici:
+1. **Opzione Assicurazione (Sì):**
+   * Ricavo (Gelata o Tempo buono) = $100.000 \times 10€ - 200.000€ = 800.000 €$
+   * $\text{EMV (Sì)} = \mathbf{800.000 €}$
+
+2. **Opzione Senza Assicurazione (No):**
+   * Ricavo in caso di gelata = $100.000 \times 3€ = 300.000 €$
+   * Ricavo in caso di tempo buono = $100.000 \times 15€ = 1.500.000 €$
+   * $\text{EMV (No)} = 0,2 \times 300.000€ + 0,8 \times 1.500.000€ = \mathbf{1.260.000 €}$
+
+#### Conclusione della Decisione:
+Con la probabilità corretta del 20% di subire una gelata, l'**EMV dell'opzione NO (€1.260.000) è superiore all'EMV dell'opzione SÌ (€800.000)**. 
+* **Decisione finale dell'agricoltore:** **NON stipulare l'assicurazione**.
+
+---
+
+<!-- Pages 296–300 -->
+
+### Esercitazione: Valutazione EMV con Nuova Offerta Assicurativa
+
+* **Dati del problema:**
+  * Quantità stimata del raccolto: $100.000$ quintali.
+  * Probabilità di gelata: $0,2$ (20%).
+  * Probabilità di tempo buono: $0,8$ (80%).
+  * **Opzione Assicurazione (Sì):** Costo $= 120.000,00€$. Pagamento in caso di gelata $= 9,00€/\text{quintale}$; in caso di tempo buono $= 15,00€/\text{quintale}$.
+  * **Opzione Senza Assicurazione (No):** Costo $= 0,00€$. Pagamento in caso di gelata $= 3,00€/\text{quintale}$; in caso di tempo buono $= 15,00€/\text{quintale}$.
+
+* **Calcolo Expected Monetary Value (EMV):**
+  * **Con Assicurazione (Sì):**
+    * Gelata: $100.000 \times 9€ - 120.000€ = 780.000€$
+    * Tempo buono: $100.000 \times 15€ - 120.000€ = 1.380.000€$
+    * $\text{EMV} = (0,2 \times 780.000€) + (0,8 \times 1.380.000€) = \mathbf{1.260.000€}$
+
+  * **Senza Assicurazione (No):**
+    * Gelata: $100.000 \times 3€ = 300.000€$
+    * Tempo buono: $100.000 \times 15€ = 1.500.000€$
+    * $\text{EMV} = (0,2 \times 300.000€) + (0,8 \times 1.500.000€) = \mathbf{1.260.000€}$
+
+* **Decisione:** L'EMV è identico in entrambi i casi ($1.260.000€$). L'agricoltore risulta economicamente indifferente tra le due opzioni.
+
+---
+
+### Risk Response Planning (Pianificazione della Risposta ai Rischi)
+
+Il processo di pianificazione della risposta ai rischi fa parte del ciclo di gestione e si colloca dopo la fase di valutazione (*Risk Assessment*).
+
+```mermaid
+flowchart TD
+    S1["STEP 1: Pianificazione del Risk Management"] --> S2["STEP 2: Identificazione dei Rischi"]
+    S2 --> S3["STEP 3: Analisi Qualitativa dei Rischi"]
+    S3 --> D1{"È necessaria l'analisi quantitativa?"}
+    D1 -- "SI" --> S4["STEP 4: Analisi Quantitativa dei Rischi"]
+    D1 -- "NO" --> S5["STEP 5: Pianificazione della Risposta ai Rischi"]
+    S4 --> S5
+    S5 --> S6["STEP 6: Monitoraggio e Controllo dei Rischi"]
+```
+
+---
+
+### Strategie di Risposta ai Rischi
+
+Un'organizzazione adotta **tre differenti strategie** per affrontare minacce e rischi:
+
+1. **Evitare i rischi:** Modifica il piano di project management per rimuovere alla radice le possibili minacce.
+2. **Trasferire i rischi:** Assegna a terzi la responsabilità della gestione (estremamente efficace per rischi di natura finanziaria, es. polizze assicurative).
+3. **Mitigare i rischi:** Implementa azioni preventive per ridurre la probabilità e/o l'impatto di un evento negativo sul progetto.
+
+> **Regola chiave:** È indispensabile individuare, pianificare e concretizzare azioni di mitigazione sin dalle prime fasi e costantemente durante tutto il ciclo di vita del progetto.
+
+---
+
+### Trasferimento dei Rischi tramite Contratti
+
+Il rischio può essere regolamentato o trasferito in base alla tipologia di contratto stipulato:
+
+* **Contratti a forfait (Fixed-Price):** Il prezzo è fissato. Il fornitore si accolla tutti i rischi connessi; in caso di maggiori costi dovuti all'incertezza, vedrà erodere il proprio margine di guadagno.
+* **Contratti a tempo e spesa (Time & Material):** Il prezzo dipende dal costo del lavoro più un margine. Il **committente** si accolla tutti i rischi, accettando prolungamenti di tempi e costi per privilegiare la qualità.
+* **Contratti a prezzo massimo (Cost-Plus-Incentive-Fee):** Basati sul costo del lavoro più margine fino a un valore massimo stabilito. Oltre tale soglia, tutti i costi extra sono a carico del **fornitore** (il rischio è suddiviso tra le parti).
+
+---
+
+<!-- Pages 301–305 -->
+
+### Mitigazione dei rischi e gestione delle riserve
+
+#### 1. Strategie di Mitigazione
+* **Principi operativi:** Gli interventi di mitigazione possono avere effetti sinergici e devono seguire una rigorosa **scala delle priorità**.
+* **Responsabilità e monitoraggio:** Ogni azione di mitigazione richiede l'assegnazione di un **responsabile organizzativo**. Dopo l'applicazione, il rischio deve essere ricalcolato definendo il **"rischio residuo"**.
+* **Classificazione delle azioni di mitigazione:**
+  * **Azioni di contesto:** Messa a punto di programmi interni specifici, accordi operativi con clienti e fornitori, revisione dei contratti (esclusione di parti o aumento del prezzo), ricorso ad assicurazioni.
+  * **Azioni interne:** Raccolta di informazioni, anticipazione di prove e sperimentazioni, coinvolgimento di esperti.
+
+---
+
+#### 2. Accettazione dei Rischi e Struttura del Budget
+> **[IMAGE NEEDED - Page 2: Schema della scomposizione gerarchica del Budget di progetto, Management Reserve, Baseline dei costi, Contingency Reserve e Stima dei costi delle attività]**
+
+```mermaid
+graph TD
+    BP["Budget di Progetto"] --> MR["Management Reserve"]
+    BP --> BC["Baseline dei Costi"]
+    BC --> CA["Control Accounts"]
+    BC --> CR["Contingency Reserve"]
+    CR --> SWP["Stima di costo dei WP"]
+    CR --> ACR["Activity Contingency Reserve"]
+    ACR --> SA["Stima di costo delle attività"]
+```
+
+---
+
+#### 3. Esempio Pratico di Calcolo della Contingency Reserve
+* **Parametri di riferimento:**
+  * **Penale:** $10.000€$ per ogni giorno di ritardo.
+  * **Project Buffer:** $3$ giorni (i ritardi coperti dal buffer non generano penale economica diretta).
+  * **Probabilità iniziale:** $50\%$ per tutti i task elencati.
+
+* **Logica di calcolo per singolo Task (es. Task 1.2):**
+  * **Impatto temporale:** Aumento di $4$ giorni.
+  * **Ritardo effettivo netto:** $4 \text{ giorni} - 3 \text{ giorni (Project Buffer)} = 1 \text{ giorno di ritardo}.$
+  * **Impatto economico:** $1 \text{ giorno} \times 10.000€ = 10.000€.$
+  * **Contingency reserve (iniziale):** $\text{Impatto economico} \times \text{Probabilità} = 10.000€ \times 50\% = 5.000€.$
+  * **Costo mitigazione vs Valore con mitigazione:** Confronto tra il costo dell'azione correttiva e la riduzione del rischio atteso (es. per il Task 1.2 la nuova probabilità scende al $30\%$, determinando un valore con mitigazione di $3.000€$).
+
+---
+
+<!-- Pages 306–310 -->
+
+### Esempio Pratico di Calcolo della Contingency
+
+> **[IMAGE NEEDED - Page 1-2: Tabelle di calcolo contingency con task, valori con mitigazione, differenze, decisioni di mitigazione e budget per risk]**
+
+* **Logica di Calcolo:** Per ogni task del progetto vengono valutati il valore associato alla mitigazione del rischio e la differenza rispetto alla baseline o valore iniziale.
+* **Decisione di Mitigazione:** Sulla base dell'analisi costi-benefici o della differenziazione economica, si decide se applicare o meno la mitigazione (**Si** / **No**).
+* **Budget per Risk (Contingency):** Viene allocato un budget specifico per i rischi associati ai task che prevedono la mitigazione, quantificando le risorse necessarie a coprire l'impatto potenziale.
+
+---
+
+### Processo di Controllo dei Rischi (Risk Control)
+
+Il flusso operativo della gestione e del controllo dei rischi segue le fasi sequenziali del *Risk Assessment* fino al monitoraggio finale:
+
+```mermaid
+graph TD
+    S1["Step 1: Pianificazione del Risk Management"] --> S2["Step 2: Identificazione dei Rischi"]
+    S2 --> S3["Step 3: Analisi Qualitativa dei Rischi"]
+    S3 --> D{"E necessaria l analisi quantitativa?"}
+    D -->|"SI"| S4["Step 4: Analisi Quantitativa dei Rischi"]
+    S4 --> S5["Step 5: Pianificazione della Risposta ai Rischi"]
+    D -->|"NO"| S5
+    S5 --> S6["Step 6: Monitoraggio e Controllo dei Rischi"]
+```
+
+---
+
+### Metodologie e Reportistica di Monitoraggio
+
+* **Obiettivi del Risk Control:** 
+  * Tenere continuamente sotto controllo i rischi attivi.
+  * Ridimensionare le aree di rischio esistenti e riallocare l'attenzione gestionale verso nuove criticità.
+* **Ciclo di Vita e Tecniche:** 
+  * Il processo si estende per **tutto il ciclo di vita del progetto**.
+  * Utilizza tecniche di **analisi dello scostamento** (*variance analysis*) e delle tendenze (*trend analysis*), basate sui **dati di prestazione** reali derivanti dall'esecuzione del progetto.
+* **Sistema di Reportistica (*Risk Assessment & Planning Reporting*):** 
+  * Produce un documento integrato con il ***risk register***.
+  * Sfrutta diagrammi di scostamento e indicatori chiave per esplicitare:
+    * La **valutazione aggiornata dell'impatto** dei rischi.
+    * Le **modifiche della probabilità di occorrenza** dei rischi nel tempo.
+
+---
+

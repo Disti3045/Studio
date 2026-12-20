@@ -1,11 +1,11 @@
 {
-  "last_processed_page": 275,
+  "last_processed_page": 310,
   "current_section": "Sezione 5: La gestione dei rischi",
   "api_usage": {
-    "total_requests": 55,
-    "total_input_tokens": 321478,
-    "total_output_tokens": 41842,
-    "total_thinking_tokens": 100769,
+    "total_requests": 62,
+    "total_input_tokens": 362414,
+    "total_output_tokens": 48659,
+    "total_thinking_tokens": 114873,
     "estimated_cost_usd": 0.0
   }
 }
