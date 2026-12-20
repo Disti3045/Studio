@@ -1281,6 +1281,19 @@ class StudyGuideWorker(QThread):
                 )
                 return
 
+            assets_dir = BASE_DIR / "assets"
+            if not (assets_dir / "mermaid" / "mermaid.min.js").is_file() or not (
+                assets_dir / "katex" / "katex.min.js"
+            ).is_file():
+                self.progress.emit(
+                    92,
+                    done_p,
+                    total_p,
+                    c_idx,
+                    c_total,
+                    "Local assets missing — using CDN (run --download-assets for offline use)",
+                )
+
             try:
                 pdf_result = converter(
                     result.md_path,
@@ -2346,7 +2359,7 @@ class StudyGuideWindow(QWidget):
         if "hydrogen" in name:
             levels = ["low", "medium", "high", "xhigh"]
         elif "flash-lite" in name:
-            levels = ["off"]
+            levels = ["minimal", "low", "medium", "high"]
         else:
             levels = ["low", "medium", "high"]
 
@@ -2451,10 +2464,12 @@ class StudyGuideWindow(QWidget):
             self.progress_bar.setValue(0)
             self.prog_status.setText(f"Ready • 0 of {self._book_pages} pages")
         elif last_p < self._book_pages:
+            sec = str(state.get("current_section", "") or "").strip()
+            sec_note = f" • § {sec[:38]}" if sec else ""
             pct = int((last_p / self._book_pages) * 100)
             self.progress_bar.setValue(pct)
             self.prog_status.setText(
-                f"Will resume at p. {last_p + 1} of {self._book_pages} • {pct}%"
+                f"Will resume at p. {last_p + 1} of {self._book_pages} • {pct}%{sec_note}"
             )
             self.banner.show_message(
                 "success",
@@ -2757,6 +2772,9 @@ class StudyGuideWindow(QWidget):
 
     def _on_telemetry(self, telemetry: dict[str, Any]) -> None:
         self._current_state = telemetry["state"]
+        sec = str(self._current_state.get("current_section", "") or "").strip()
+        if sec:
+            self.prog_status.setToolTip(f"Active section: {sec}")
         self.usage_card.update_view(
             self._current_state,
             self._book_pages,

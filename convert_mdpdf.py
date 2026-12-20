@@ -41,10 +41,35 @@ _INLINE_PAREN_RE = re.compile(r"(?<!\\)\\\((.+?)(?<!\\)\\\)", re.DOTALL)
 _INLINE_DOLLAR_RE = re.compile(
     r"(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)"
 )
-_CURRENCY_LIKE_RE = re.compile(r"^\d[\d,.\s]*(?:[-–—/]|to|and|or)?\s*$", re.IGNORECASE)
-_IMAGE_NEEDED_RE = re.compile(
-    r"<blockquote>\s*<p>\s*<strong>\[\s*IMAGE\s+NEEDED\s*[—–-]\s*(.*?)\s*\]</strong>\s*</p>\s*</blockquote>",
-    re.IGNORECASE | re.DOTALL,
+# Matches US/EU currency numbers & simple ranges (e.g., 100.000, 106,957 to 139,529, 500k)
+_CURRENCY_LIKE_RE = re.compile(
+    r"^\d[\d,.\s]*(?:k|m|b)?(?:\s*(?:[-–—/]|to|and|or|a|e)\s*\$?\d[\d,.\s]*(?:k|m|b)?)?$",
+    re.IGNORECASE,
+)
+
+# Robust IMAGE NEEDED matcher: matches quoted (> **...**), bare, unbolded, or missing trailing ]
+_IMAGE_NEEDED_LINE_RE = re.compile(
+    r"^[ \t]*(?:>\s*)?(?:\*\*)?\[\s*IMAGE\s+NEEDED\s*[—–\-:]\s*(.*?)\s*(?:\](?:\*\*)?|\*\*)?[ \t]*$",
+    re.IGNORECASE,
+)
+_IMAGE_NEEDED_INLINE_SPLIT_RE = re.compile(
+    r"(\](?:\*\*)?\s*)(?=(?:\*\*)?\[\s*IMAGE\s+NEEDED\s*[—–\-:])",
+    re.IGNORECASE,
+)
+
+# ASCII box detector (+----+----+)
+_ASCII_BORDER_RE = re.compile(r"^[ \t]*\+[-=+:]+\+[ \t]*$")
+_ASCII_ROW_RE = re.compile(r"^[ \t]*\|.*\|[ \t]*$")
+
+# Table & list normalization helpers
+_TABLE_SEP_RE = re.compile(r"^[ \t]*\|?[:\-]{2,}(?:\s*\|\s*[:\-]{2,})+\|?[ \t]*$")
+_LIST_ITEM_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>[*+\-]|\d+\.)[ \t]{1,}(?P<rest>.*)$")
+
+# Mermaid sanitizer patterns
+_MMD_NODE_SPACE_RE = re.compile(r"(\b[A-Za-z_][A-Za-z0-9_]*)[ \t]+(\[|\(\(|\(|\{\{|\{)")
+_MMD_SUBGRAPH_RE = re.compile(r"^([ \t]*subgraph[ \t]+)(.+?)[ \t]*$", re.MULTILINE | re.IGNORECASE)
+_MMD_BRACKET_LABEL_RE = re.compile(
+    r"(\b[A-Za-z_][A-Za-z0-9_]*)\[(?!\")([^\]]+)\]"
 )
 
 
@@ -78,7 +103,6 @@ def download_offline_assets(
     _fetch(f"{KATEX_BASE_CDN}/katex.min.js", katex_dir / "katex.min.js")
     _fetch(f"{KATEX_BASE_CDN}/contrib/auto-render.min.js", katex_dir / "auto-render.min.js")
 
-    # Pull referenced woff2 fonts so equations render offline cleanly
     css_text = (katex_dir / "katex.min.css").read_text(encoding="utf-8")
     font_files = sorted(set(re.findall(r"fonts/(KaTeX_[A-Za-z0-9_-]+\.woff2)", css_text)))
     for fname in font_files:
@@ -91,8 +115,188 @@ def download_offline_assets(
     return root
 
 
+def _sanitize_mermaid_label(raw: str) -> str:
+    """Make a Mermaid label safe inside double quotes."""
+    s = raw.strip()
+    # Normalize <br> variants to <br/>
+    s = re.sub(r"<br\s*/?>", "<br/>", s, flags=re.IGNORECASE)
+    # Remove bold/italic HTML tags that can trip strict parsers inside unquoted text
+    s = re.sub(r"</?(?:b|i|em|strong|span)\b[^>]*>", "", s, flags=re.IGNORECASE)
+    # Escape internal double quotes
+    s = s.replace('"', "&quot;")
+    # Avoid bare LaTeX delimiters inside Mermaid labels
+    s = s.replace("$$", "")
+    return s
+
+
+def sanitize_mermaid_source(source: str) -> str:
+    """
+    Auto-repair common LLM-generated Mermaid syntax errors:
+      1. Space between node ID and opening bracket (`B [Mercato]` -> `B[Mercato]`)
+      2. Unquoted subgraph titles containing spaces/punctuation
+      3. Unquoted `[...]` node labels containing (), :, ', <br>, $, etc.
+    """
+    text = source.replace("\r\n", "\n").replace("\r", "\n")
+
+    # 1. Remove spaces ONLY between a node ID and opening '[' (outside existing [...])
+    def _fix_node_space_line(line: str) -> str:
+        # Never touch subgraph lines here
+        if re.match(r"^[ \t]*subgraph\b", line, re.IGNORECASE):
+            return line
+        # Fix `ID [label]` at start of line or after link/separator
+        return re.sub(
+            r"(^|[\s;|&>])([A-Za-z_][A-Za-z0-9_]*)[ \t]+(\[)",
+            r"\1\2\3",
+            line,
+        )
+
+    text = "\n".join(_fix_node_space_line(ln) for ln in text.split("\n"))
+
+    # 2. Quote unquoted subgraph titles with spaces or special characters
+    sg_counter = 0
+
+    def _fix_subgraph(m: re.Match[str]) -> str:
+        nonlocal sg_counter
+        prefix, rest = m.group(1), m.group(2).strip()
+        # Already has explicit ID + quoted bracket title: subgraph S1 ["Title"]
+        if re.match(r'^[A-Za-z_][A-Za-z0-9_]*\s*\[\s*".*"\s*\]$', rest):
+            return m.group(0)
+        # Already quoted: subgraph "Title"
+        if rest.startswith('"') and rest.endswith('"'):
+            return m.group(0)
+        # Explicit ID with unquoted bracket title: subgraph S1 [Title]
+        m_id_brk = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*\[([^\]]+)\]$', rest)
+        if m_id_brk:
+            sg_id, title = m_id_brk.group(1), _sanitize_mermaid_label(m_id_brk.group(2))
+            return f'{prefix}{sg_id} ["{title}"]'
+        # Single clean identifier: subgraph Inputs
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", rest):
+            return m.group(0)
+        # Free-text title containing spaces, colons, parens, slashes, etc.
+        sg_counter += 1
+        title = _sanitize_mermaid_label(rest)
+        return f'{prefix}SG{sg_counter} ["{title}"]'
+
+    text = _MMD_SUBGRAPH_RE.sub(_fix_subgraph, text)
+
+    # 3. Wrap unquoted rectangular node labels ID[...] in double quotes
+    def _fix_rect_node(m: re.Match[str]) -> str:
+        node_id, label = m.group(1), m.group(2)
+        if node_id.lower() in {"subgraph", "click", "style"}:
+            return m.group(0)
+        cleaned = _sanitize_mermaid_label(label)
+        return f'{node_id}["{cleaned}"]'
+
+    text = _MMD_BRACKET_LABEL_RE.sub(_fix_rect_node, text)
+
+    return text
+
+
+def _normalize_markdown_layout(md_text: str) -> str:
+    """
+    Normalize common LLM Markdown quirks BEFORE parsing:
+      - Split merged [IMAGE NEEDED] callouts onto separate lines
+      - Insert blank lines before/after lists, pipe tables, and blockquotes
+      - Collapse excessive spaces after list markers (`*   ` -> `* `)
+      - Trim accidental 4+ space indent on top-level bullet items
+      - Wrap bare ASCII box diagrams (+---+ / |...|) in a fenced `ascii-box` block
+    """
+    raw = md_text.replace("\r\n", "\n").replace("\r", "\n")
+
+    # Split multiple [IMAGE NEEDED] callouts glued on one line
+    raw = _IMAGE_NEEDED_INLINE_SPLIT_RE.sub(r"\1\n\n", raw)
+
+    lines = raw.split("\n")
+    out: list[str] = []
+    in_fence = False
+    fence_marker = ""
+    list_base_indent = 0
+    i = 0
+    n = len(lines)
+
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+
+        # Track fenced code blocks verbatim
+        m_fence = re.match(r"^[ \t]{0,3}(`{3,}|~{3,})", line)
+        if m_fence:
+            marker = m_fence.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_marker = marker[0] * len(marker)
+            elif marker[0] == fence_marker[0] and len(marker) >= len(fence_marker):
+                in_fence = False
+                fence_marker = ""
+            out.append(line)
+            i += 1
+            continue
+
+        if in_fence:
+            out.append(line)
+            i += 1
+            continue
+
+        # Detect bare ASCII box blocks (+---+ ... | ... | ... +---+)
+        if _ASCII_BORDER_RE.match(line):
+            j = i + 1
+            while j < n and (_ASCII_BORDER_RE.match(lines[j]) or _ASCII_ROW_RE.match(lines[j])):
+                j += 1
+            if j - i >= 3:
+                if out and out[-1].strip() != "":
+                    out.append("")
+                out.append("```ascii-box")
+                out.extend(lines[i:j])
+                out.append("```")
+                out.append("")
+                i = j
+                continue
+
+        # Ensure blank line before Markdown pipe tables
+        if (
+            "|" in line
+            and i + 1 < n
+            and _TABLE_SEP_RE.match(lines[i + 1])
+            and out
+            and out[-1].strip() != ""
+        ):
+            out.append("")
+
+        # Normalize list items (`*   ` -> `* `, strip accidental 4-space base indent)
+        m_list = _LIST_ITEM_RE.match(line)
+        if m_list:
+            raw_indent = len(m_list.group("indent").replace("\t", "  "))
+            marker = m_list.group("marker")
+            rest = m_list.group("rest")
+            prev = out[-1] if out else ""
+            prev_is_list = bool(_LIST_ITEM_RE.match(prev)) if prev else False
+            prev_is_blank = (prev.strip() == "")
+            if not prev_is_blank and not prev_is_list:
+                out.append("")
+                list_base_indent = raw_indent if raw_indent >= 4 else 0
+            adj_indent = max(0, raw_indent - list_base_indent)
+            out.append(f"{' ' * adj_indent}{marker} {rest}")
+            i += 1
+            continue
+        elif stripped != "":
+            list_base_indent = 0
+
+        # Ensure blank line before standalone blockquotes
+        if stripped.startswith(">") and out and out[-1].strip() != "" and not out[-1].lstrip().startswith(">"):
+            out.append("")
+
+        out.append(line)
+        i += 1
+
+    return "\n".join(out)
+
+
 def _render_code_block(code: str, lang: str) -> str:
     clean_lang = (lang.strip().split()[0].lower() if lang.strip() else "")
+    if clean_lang == "ascii-box":
+        escaped = html.escape(code)
+        return f'<div class="diagram-box"><pre>{escaped}</pre></div>'
+
     badge = (
         f'<span class="code-lang">{html.escape(clean_lang)}</span>'
         if clean_lang
@@ -118,8 +322,8 @@ def _preprocess_and_render_markdown(
     md_text: str,
 ) -> tuple[str, bool, bool, str]:
     """
-    Convert Markdown to HTML while protecting Mermaid diagrams, code blocks,
-    inline code, and LaTeX math from parser corruption or currency collisions.
+    Convert Markdown to HTML while protecting Mermaid diagrams, figure cards,
+    code blocks, inline code, and LaTeX math from parser corruption.
     Returns (html_body, has_mermaid, has_math, pygments_css).
     """
     placeholders: dict[str, str] = {}
@@ -134,6 +338,9 @@ def _preprocess_and_render_markdown(
         placeholders[token] = raw_html
         return f"\n\n{token}\n\n" if block else token
 
+    # 0. Normalize spacing, merged IMAGE NEEDED lines, ASCII boxes, tables, and lists
+    text = _normalize_markdown_layout(md_text)
+
     # 1. Upgrade chunk markers (<!-- Pages X–Y -->) into subtle page-range dividers
     def _replace_chunk_comment(m: re.Match[str]) -> str:
         label = html.escape(m.group(1).strip())
@@ -142,9 +349,9 @@ def _preprocess_and_render_markdown(
             block=True,
         )
 
-    text = _CHUNK_COMMENT_RE.sub(_replace_chunk_comment, md_text)
+    text = _CHUNK_COMMENT_RE.sub(_replace_chunk_comment, text)
 
-    # 2. Extract fenced code blocks (Mermaid + highlighted code)
+    # 2. Extract fenced code blocks (Mermaid sanitized + highlighted code + ascii-box)
     def _replace_fence(m: re.Match[str]) -> str:
         nonlocal has_mermaid
         info = m.group("info").strip()
@@ -152,7 +359,8 @@ def _preprocess_and_render_markdown(
         body = m.group("body").rstrip("\n")
         if lang == "mermaid":
             has_mermaid = True
-            escaped = html.escape(body)
+            sanitized = sanitize_mermaid_source(body)
+            escaped = html.escape(sanitized)
             return _stash(
                 '<figure class="mermaid-card">'
                 f'<pre class="mermaid-source">{escaped}</pre>'
@@ -163,13 +371,33 @@ def _preprocess_and_render_markdown(
 
     text = _FENCE_RE.sub(_replace_fence, text)
 
-    # 3. Extract inline code spans so $VAR inside code is never parsed as math
+    # 3. Extract [IMAGE NEEDED - ...] callouts BEFORE Markdown parsing so they never merge
+    img_lines: list[str] = []
+    for line in text.split("\n"):
+        m_img = _IMAGE_NEEDED_LINE_RE.match(line)
+        if m_img:
+            desc = html.escape(m_img.group(1).strip().rstrip("]").strip())
+            if desc:
+                img_lines.append(
+                    _stash(
+                        '<div class="image-needed-card">'
+                        '<div class="image-needed-tag">FIGURE REFERENCE</div>'
+                        f'<div class="image-needed-body">{desc}</div>'
+                        "</div>",
+                        block=True,
+                    )
+                )
+                continue
+        img_lines.append(line)
+    text = "\n".join(img_lines)
+
+    # 4. Extract inline code spans so $VAR inside code is never parsed as math
     def _replace_inline_code(m: re.Match[str]) -> str:
         return _stash(f"<code>{html.escape(m.group(2))}</code>", block=False)
 
     text = _INLINE_CODE_RE.sub(_replace_inline_code, text)
 
-    # 4. Extract display math blocks ($$...$$ and \[...\])
+    # 5. Extract display math blocks ($$...$$ and \[...\])
     def _replace_display_math(m: re.Match[str]) -> str:
         nonlocal has_math
         has_math = True
@@ -182,7 +410,7 @@ def _preprocess_and_render_markdown(
     text = _DISPLAY_DOLLAR_RE.sub(_replace_display_math, text)
     text = _DISPLAY_BRACKET_RE.sub(_replace_display_math, text)
 
-    # 5. Extract inline math (\(...\) and currency-safe $...$)
+    # 6. Extract inline math (\(...\) and currency-safe $...$)
     def _replace_inline_paren(m: re.Match[str]) -> str:
         nonlocal has_math
         has_math = True
@@ -191,17 +419,17 @@ def _preprocess_and_render_markdown(
 
     def _replace_inline_dollar(m: re.Match[str]) -> str:
         nonlocal has_math
-        raw_inner = m.group(1)
+        raw_inner = m.group(1).strip()
         if _CURRENCY_LIKE_RE.match(raw_inner):
             return m.group(0)
         has_math = True
-        expr = html.escape(raw_inner.strip())
+        expr = html.escape(raw_inner)
         return _stash(f'<span class="math-inline">\\({expr}\\)</span>', block=False)
 
     text = _INLINE_PAREN_RE.sub(_replace_inline_paren, text)
     text = _INLINE_DOLLAR_RE.sub(_replace_inline_dollar, text)
 
-    # 6. Render remaining Markdown (tables, TOC-friendly IDs, lists, footnotes, etc.)
+    # 7. Render remaining Markdown (tables, TOC-friendly IDs, lists, definitions, etc.)
     rendered = markdown.markdown(
         text,
         extensions=["tables", "toc", "sane_lists", "def_list", "admonition", "smarty"],
@@ -211,7 +439,7 @@ def _preprocess_and_render_markdown(
         output_format="html5",
     )
 
-    # 7. Restore placeholders cleanly (unwrap <p> around block elements for valid HTML5)
+    # 8. Restore placeholders cleanly (unwrap <p> around block elements for valid HTML5)
     for token, snippet in placeholders.items():
         if token.startswith("SGXBLK"):
             rendered = re.sub(
@@ -222,18 +450,6 @@ def _preprocess_and_render_markdown(
             rendered = rendered.replace(token, snippet)
         else:
             rendered = rendered.replace(token, snippet)
-
-    # 8. Style "> **[IMAGE NEEDED - Page X: ...]**" callouts into clean figure boxes
-    def _upgrade_image_callout(m: re.Match[str]) -> str:
-        desc = m.group(1).strip()
-        return (
-            '<div class="image-needed-card">'
-            '<div class="image-needed-tag">FIGURE REFERENCE</div>'
-            f'<div class="image-needed-body">{desc}</div>'
-            "</div>"
-        )
-
-    rendered = _IMAGE_NEEDED_RE.sub(_upgrade_image_callout, rendered)
 
     pygments_css = (
         HtmlFormatter(cssclass="codehilite").get_style_defs(".codehilite")
@@ -393,15 +609,21 @@ hr {{
   padding: 2px 9px;
 }}
 
-/* ---- Tables (Repeat Header Across Pages, Never Split Rows) ---- */
+/* ---- Tables (Print-safe borders, repeating header, no split rows) ---- */
 table {{
   width: 100%;
-  border-collapse: collapse;
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
   margin: 0.8em 0 1.0em 0;
-  font-size: 8.8pt;
+  font-size: 8.7pt;
   border: 1px solid var(--border);
   border-radius: 6px;
-  overflow: hidden;
+}}
+
+table.table-keep-together {{
+  break-inside: avoid;
+  page-break-inside: avoid;
 }}
 
 thead {{
@@ -421,6 +643,8 @@ th {{
   padding: 6px 9px;
   border-bottom: 1.5px solid var(--border);
   border-right: 1px solid var(--border-soft);
+  overflow-wrap: anywhere;
+  word-break: normal;
 }}
 
 td {{
@@ -428,10 +652,20 @@ td {{
   vertical-align: top;
   border-bottom: 1px solid var(--border-soft);
   border-right: 1px solid var(--border-soft);
+  overflow-wrap: anywhere;
+  word-break: normal;
 }}
 
 th:last-child, td:last-child {{
   border-right: none;
+}}
+
+thead tr:first-child th:first-child {{
+  border-top-left-radius: 5px;
+}}
+
+thead tr:first-child th:last-child {{
+  border-top-right-radius: 5px;
 }}
 
 tbody tr:nth-child(even) {{
@@ -440,6 +674,14 @@ tbody tr:nth-child(even) {{
 
 tbody tr:last-child td {{
   border-bottom: none;
+}}
+
+tbody tr:last-child td:first-child {{
+  border-bottom-left-radius: 5px;
+}}
+
+tbody tr:last-child td:last-child {{
+  border-bottom-right-radius: 5px;
 }}
 
 /* ---- Blockquotes & Image-Needed Cards ---- */
@@ -459,7 +701,7 @@ blockquote p:last-child {{
 }}
 
 .image-needed-card {{
-  margin: 0.8em 0;
+  margin: 0.75em 0;
   padding: 9px 13px;
   background: var(--warn-bg);
   border: 1.2px dashed #F59E0B;
@@ -479,6 +721,29 @@ blockquote p:last-child {{
 .image-needed-body {{
   font-size: 8.8pt;
   color: #78350F;
+}}
+
+/* ---- ASCII Diagram Boxes ---- */
+.diagram-box {{
+  margin: 0.8em 0;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-align: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}}
+
+.diagram-box pre {{
+  display: inline-block;
+  margin: 0;
+  text-align: left;
+  font-family: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+  font-size: 8.2pt;
+  line-height: 1.35;
+  white-space: pre;
+  color: var(--ink);
 }}
 
 /* ---- Code Blocks & Inline Code ---- */
@@ -535,25 +800,36 @@ code {{
   font-size: inherit;
 }}
 
-/* ---- Mermaid Diagram Cards (Atomic, Scaled to Fit Page) ---- */
+/* ---- Mermaid Diagram Cards (Atomic, No Label Clipping) ---- */
 .mermaid-card {{
   margin: 0.9em 0 1.0em 0;
-  padding: 12px 14px;
+  padding: 14px 16px;
   background: #FFFFFF;
   border: 1px solid var(--border);
   border-radius: 10px;
   text-align: center;
+  overflow: visible;
   break-inside: avoid;
   page-break-inside: avoid;
 }}
 
 .mermaid-card svg {{
   max-width: 100% !important;
-  max-height: 230mm;
+  max-height: 225mm;
   height: auto !important;
   width: auto !important;
   display: block;
   margin: 0 auto;
+  overflow: visible !important;
+}}
+
+.mermaid-card foreignObject {{
+  overflow: visible !important;
+}}
+
+.mermaid-card .nodeLabel {{
+  padding: 2px 6px;
+  line-height: 1.32;
 }}
 
 .mermaid-error {{
@@ -595,10 +871,11 @@ code {{
 
 def _build_asset_tags(
     has_mermaid: bool, has_math: bool, assets_dir: Path
-) -> tuple[str, str]:
-    """Return (head_tags, script_tags), preferring local cached assets over CDN."""
+) -> tuple[str, str, bool]:
+    """Return (head_tags, script_tags, all_local) preferring local cached assets over CDN."""
     head_parts: list[str] = []
     script_parts: list[str] = []
+    all_local = True
 
     if has_math:
         local_katex = assets_dir / "katex"
@@ -607,6 +884,7 @@ def _build_asset_tags(
             script_parts.append(f'<script src="{(local_katex / "katex.min.js").as_uri()}"></script>')
             script_parts.append(f'<script src="{(local_katex / "auto-render.min.js").as_uri()}"></script>')
         else:
+            all_local = False
             head_parts.append(f'<link rel="stylesheet" href="{KATEX_BASE_CDN}/katex.min.css">')
             script_parts.append(f'<script src="{KATEX_BASE_CDN}/katex.min.js"></script>')
             script_parts.append(f'<script src="{KATEX_BASE_CDN}/contrib/auto-render.min.js"></script>')
@@ -616,9 +894,10 @@ def _build_asset_tags(
         if local_mmd.is_file():
             script_parts.append(f'<script src="{local_mmd.as_uri()}"></script>')
         else:
+            all_local = False
             script_parts.append(f'<script src="{MERMAID_CDN}"></script>')
 
-    return "\n".join(head_parts), "\n".join(script_parts)
+    return "\n".join(head_parts), "\n".join(script_parts), all_local
 
 
 def _build_html_document(
@@ -629,12 +908,13 @@ def _build_html_document(
     pygments_css: str,
     paper_size: str,
     assets_dir: Path,
-) -> str:
-    head_assets, script_assets = _build_asset_tags(has_mermaid, has_math, assets_dir)
+    lang: str = "it",
+) -> tuple[str, bool]:
+    head_assets, script_assets, all_local = _build_asset_tags(has_mermaid, has_math, assets_dir)
     css = _build_css(pygments_css, paper_size)
 
-    return f"""<!DOCTYPE html>
-<html lang="en">
+    html_doc = f"""<!DOCTYPE html>
+<html lang="{html.escape(lang)}">
 <head>
   <meta charset="utf-8">
   <title>{html.escape(title)}</title>
@@ -656,6 +936,13 @@ def _build_html_document(
           await document.fonts.ready;
         }}
 
+        // 0. Keep compact tables (<= 6 rows) together on a single page
+        document.querySelectorAll("table").forEach(tbl => {{
+          if (tbl.querySelectorAll("tr").length <= 6) {{
+            tbl.classList.add("table-keep-together");
+          }}
+        }});
+
         // 1. Render LaTeX formulas via KaTeX auto-render
         if (typeof window.renderMathInElement === "function") {{
           window.renderMathInElement(document.body, {{
@@ -664,17 +951,19 @@ def _build_html_document(
               {{ left: "\\\\[", right: "\\\\]", display: true }},
               {{ left: "\\\\(", right: "\\\\)", display: false }}
             ],
+            ignoredTags: ["script", "noscript", "style", "textarea", "option", "pre", "code"],
             throwOnError: false,
             strict: "ignore"
           }});
         }}
 
-        // 2. Render Mermaid diagrams into vector SVGs with isolated error fallback
+        // 2. Render Mermaid diagrams into vector SVGs without orphan error nodes
         const blocks = Array.from(document.querySelectorAll(".mermaid-source"));
         if (blocks.length > 0 && window.mermaid) {{
           window.mermaid.initialize({{
             startOnLoad: false,
             securityLevel: "strict",
+            suppressErrorRendering: true,
             theme: "base",
             fontFamily: "Inter, Segoe UI, Ubuntu, Noto Sans, sans-serif",
             themeVariables: {{
@@ -686,7 +975,14 @@ def _build_html_document(
               tertiaryColor: "#FFFFFF",
               fontSize: "13px"
             }},
-            flowchart: {{ useMaxWidth: true, htmlLabels: true, curve: "basis" }},
+            flowchart: {{
+              useMaxWidth: true,
+              htmlLabels: false,
+              curve: "basis",
+              nodeSpacing: 42,
+              rankSpacing: 48,
+              padding: 14
+            }},
             sequence: {{ useMaxWidth: true }}
           }});
 
@@ -694,18 +990,30 @@ def _build_html_document(
             const pre = blocks[i];
             const card = pre.closest(".mermaid-card");
             const source = pre.textContent || "";
+            const renderId = "sg_mmd_" + i;
             try {{
-              const out = await window.mermaid.render("sg_mmd_" + i, source);
+              const out = await window.mermaid.render(renderId, source);
               card.innerHTML = out.svg;
               const svg = card.querySelector("svg");
               if (svg) {{
+                svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
                 svg.removeAttribute("height");
                 svg.style.maxWidth = "100%";
-                svg.style.maxHeight = "230mm";
+                svg.style.maxHeight = "225mm";
                 svg.style.height = "auto";
+                svg.style.overflow = "visible";
               }}
             }} catch (err) {{
               window.__MERMAID_ERRORS += 1;
+              // Clean up any orphan element Mermaid may have injected into document.body
+              const stray1 = document.getElementById("d" + renderId);
+              if (stray1 && !card.contains(stray1)) stray1.remove();
+              const stray2 = document.getElementById(renderId);
+              if (stray2 && !card.contains(stray2)) stray2.remove();
+              document.querySelectorAll(`[id^="d${{renderId}}"]`).forEach(el => {{
+                if (!card.contains(el)) el.remove();
+              }});
+
               const errMsg = (err && err.message) ? err.message : String(err);
               const safeMsg = errMsg.replace(/[<>&]/g, c => ({{"<":"&lt;",">":"&gt;","&":"&amp;"}}[c]));
               const safeSrc = source.replace(/[<>&]/g, c => ({{"<":"&lt;",">":"&gt;","&":"&amp;"}}[c]));
@@ -715,6 +1023,18 @@ def _build_html_document(
                 '<pre>' + safeSrc + '</pre></div>';
             }}
           }}
+
+          // Final sweep: drop any stray Mermaid error nodes outside <main>
+          Array.from(document.body.children).forEach(el => {{
+            if (el.tagName === "MAIN" || el.tagName === "SCRIPT") return;
+            if (
+              (el.id && el.id.startsWith("dsg_mmd_")) ||
+              el.querySelector("svg.error-icon") ||
+              (el.textContent && el.textContent.includes("Syntax error in text"))
+            ) {{
+              el.remove();
+            }}
+          }});
         }}
 
         if (document.fonts && document.fonts.ready) {{
@@ -731,6 +1051,7 @@ def _build_html_document(
 </body>
 </html>
 """
+    return html_doc, all_local
 
 
 def convert_md_to_pdf(
@@ -742,6 +1063,9 @@ def convert_md_to_pdf(
     paper_size: str = "A4",
     offline_assets_dir: str | Path | None = None,
     keep_html: bool = False,
+    lang: str = "it",
+    page_label: str = "Pagina",
+    of_label: str = "di",
 ) -> Path:
     """
     Convert a Markdown study guide to a paginated, styled PDF with vector Mermaid
@@ -762,7 +1086,7 @@ def convert_md_to_pdf(
     doc_title = title or _extract_title(md_text, src.stem.replace("_", " ").title())
     body_html, has_mermaid, has_math, pygments_css = _preprocess_and_render_markdown(md_text)
 
-    full_html = _build_html_document(
+    full_html, all_local = _build_html_document(
         body_html=body_html,
         title=doc_title,
         has_mermaid=has_mermaid,
@@ -770,6 +1094,7 @@ def convert_md_to_pdf(
         pygments_css=pygments_css,
         paper_size=paper_size,
         assets_dir=assets_dir,
+        lang=lang,
     )
 
     html_path = dst.with_suffix(".render.html")
@@ -780,7 +1105,7 @@ def convert_md_to_pdf(
     except ImportError as exc:
         raise NotImplementedError(
             "Playwright is not installed. Run:\n"
-            "  pip install playwright markdown pymgments\n"
+            "  pip install playwright markdown pygments\n"
             "  python -m playwright install chromium"
         ) from exc
 
@@ -797,7 +1122,7 @@ def convert_md_to_pdf(
         'color:#64748B; padding:0 16mm; display:flex; justify-content:space-between; '
         'border-top:0.5px solid #E2E8F0; padding-top:3px;">'
         '<span>Generated with StudyGuide Studio</span>'
-        '<span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span>'
+        f'<span>{html.escape(page_label)} <span class="pageNumber"></span> {html.escape(of_label)} <span class="totalPages"></span></span>'
         "</div>"
     )
 
@@ -810,7 +1135,8 @@ def convert_md_to_pdf(
             try:
                 page = browser.new_page()
                 page.emulate_media(media="print")
-                page.goto(html_path.as_uri(), wait_until="networkidle", timeout=60_000)
+                wait_mode = "domcontentloaded" if all_local else "networkidle"
+                page.goto(html_path.as_uri(), wait_until=wait_mode, timeout=60_000)
 
                 if progress_callback:
                     progress_callback("Waiting for diagrams & math layout...")
@@ -821,7 +1147,6 @@ def convert_md_to_pdf(
                 if progress_callback:
                     progress_callback("Exporting paginated PDF...")
 
-                # Prefer Playwright explicit margins so display_header_footer boxes align cleanly
                 page.pdf(
                     path=str(dst),
                     format=paper_size,
@@ -860,6 +1185,7 @@ def _cli() -> None:
     parser.add_argument("output_pdf", nargs="?", help="Path to output PDF file")
     parser.add_argument("--title", default=None, help="Override document header title")
     parser.add_argument("--paper", default="A4", help="Paper size (A4, Letter, etc.)")
+    parser.add_argument("--lang", default="it", help="HTML document language (default: it)")
     parser.add_argument("--keep-html", action="store_true", help="Keep intermediate HTML file")
     parser.add_argument(
         "--download-assets",
@@ -883,6 +1209,7 @@ def _cli() -> None:
         out_path,
         title=args.title,
         paper_size=args.paper,
+        lang=args.lang,
         keep_html=args.keep_html,
         progress_callback=print,
     )
@@ -891,3 +1218,4 @@ def _cli() -> None:
 
 if __name__ == "__main__":
     _cli()
+    

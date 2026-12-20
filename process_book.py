@@ -33,22 +33,45 @@ MEDIA_RES_OPTIONS = [
 INPUT_COST_PER_1M = 0.0
 OUTPUT_COST_PER_1M = 0.0
 
-DEFAULT_PROMPT = """Act as an elite tutor creating a high-yield, visually clean study guide.
-Analyze every page in this PDF chunk—including all text, formulas, charts, and diagrams.
+DEFAULT_PROMPT = """Act as an elite tutor creating a high-yield, concise study guide.
+Analyze every page in this PDF chunk—including all text, formulas, charts, tables, and diagrams.
 
-STRICT RULES:
+OUTPUT LANGUAGE:
+- ITALIAN ONLY. Every heading, explanation, table header, table cell, bullet point, figure description, and diagram label MUST be written in Italian, even when the source slides are in English (keep only standard technical acronyms such as WBS, RBS, EVM, CPI, SPI, PERT, CPM, SWOT, ETO in parentheses when useful).
+
+STRICT FORMATTING RULES:
 - Be concise and dense: eliminate fluff, filler words, and repetitive intros.
-- Do NOT skip minor technical details, edge cases, or formulas; explain them tightly.
 - Use clear Markdown hierarchy (##, ###), bullet points, and bold text for key terms.
-- Use Markdown tables whenever comparing two or more concepts.
+- ALWAYS insert a blank line BEFORE and AFTER:
+  - every Markdown table
+  - every bulleted or numbered list
+  - every display math block ($$...$$)
+  - every ```mermaid code block
+  - every > **[IMAGE NEEDED - ...]** callout
+- Never indent top-level bullets by 4 or more spaces (only use 0 spaces for top-level `* ` items, 2 spaces for nested items).
+- Never draw ASCII box tables using `+---+` or `| ... |` diagrams; convert structured comparisons and node templates into proper Markdown tables or ```mermaid blocks.
 
-GRAPHS & DIAGRAMS:
-1. Explain the axes, variables, key inflection points, and core takeaway of every chart or graph.
-2. If the visual is a flowchart, hierarchy, or process, recreate it natively using a ```mermaid diagram code block.
-3. If the visual is a complex data plot or illustration that cannot be represented in text, insert a callout:
-   > **[IMAGE NEEDED - Page X: Brief description of figure]**"""
+GRAPHS, DIAGRAMS & FIGURES:
+1. For every chart, graph, or diagram, explain the axes, variables, key inflection points, and core takeaway.
+2. If it is a flowchart, process, tree, or hierarchy, recreate it using a ```mermaid diagram block.
+   STRICT MERMAID RULES:
+   - Never put a space between a node ID and its opening bracket (`A["..."]`, NEVER `A ["..."]`).
+   - ALWAYS wrap every node label in double quotes inside brackets: `ID["Testo label"]`.
+   - ALWAYS give every subgraph a short alphanumeric ID and a quoted title: `subgraph S1 ["Titolo sezione"]`.
+   - NEVER use LaTeX (`$...$`), `<b>` HTML tags, or unescaped double quotes inside Mermaid labels. Use `<br/>` only inside double quotes for line breaks.
+   - Do not use currency `$` inside Mermaid node labels (write `EUR` or `USD` instead, e.g., `100.000 USD`).
+3. If it is a data chart or complex visual that cannot be represented in text, insert a standalone callout separated by blank lines:
+
+> **[IMAGE NEEDED - Page X: Breve descrizione in italiano della figura]**
+
+Never put two `[IMAGE NEEDED]` callouts on the same line or adjacent lines without a blank line between them.
+
+SECTION CONTINUITY:
+Continue directly under `current_section` (provided in the context block at the end of this prompt) using `###` subsections, unless a clear new section title slide appears in these pages—in which case emit a single new `## <Titolo Sezione>` heading in Italian."""
 
 _API_KEY_PATTERN = re.compile(r"AIza[0-9A-Za-z_\-]{20,}")
+_FENCED_BLOCK_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n.*?^[ \t]{0,3}\1[ \t]*$", re.MULTILINE | re.DOTALL)
+_SECTION_H2_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*$", re.MULTILINE)
 _RETRYABLE_MARKERS = (
     "429",
     "500",
@@ -87,6 +110,7 @@ class ProcessResult:
 def default_progress_state() -> dict[str, Any]:
     return {
         "last_processed_page": 0,
+        "current_section": "",
         "api_usage": {
             "total_requests": 0,
             "total_input_tokens": 0,
@@ -119,6 +143,8 @@ def load_progress(progress_path: str | Path) -> dict[str, Any]:
     if last_page < 0:
         raise ValueError(f"'{path.name}' has a negative last_processed_page ({last_page}).")
     state["last_processed_page"] = last_page
+    raw_section = raw.get("current_section", "")
+    state["current_section"] = str(raw_section).strip() if isinstance(raw_section, str) else ""
 
     raw_usage = raw.get("api_usage")
     if isinstance(raw_usage, dict):
@@ -141,6 +167,7 @@ def save_progress_atomic(progress_path: str | Path, state: dict[str, Any]) -> No
 
     payload = {
         "last_processed_page": int(state["last_processed_page"]),
+        "current_section": str(state.get("current_section", "") or "").strip(),
         "api_usage": {
             "total_requests": int(state["api_usage"]["total_requests"]),
             "total_input_tokens": int(state["api_usage"]["total_input_tokens"]),
@@ -169,9 +196,10 @@ def save_progress_atomic(progress_path: str | Path, state: dict[str, Any]) -> No
 
 
 def reset_progress_pages(progress_path: str | Path) -> dict[str, Any]:
-    """Reset last_processed_page to 0 while preserving cumulative api_usage totals."""
+    """Reset last_processed_page & current_section while preserving cumulative api_usage totals."""
     state = load_progress(progress_path)
     state["last_processed_page"] = 0
+    state["current_section"] = ""
     save_progress_atomic(progress_path, state)
     return state
 
@@ -226,6 +254,47 @@ def _wait_or_cancel(seconds: float, cancel_event: threading.Event | None) -> Non
         time.sleep(seconds)
 
 
+def _extract_last_section_heading(md_text: str) -> str:
+    """Return the last top-level '## ' heading in Markdown, ignoring fenced code blocks."""
+    if not md_text:
+        return ""
+    stripped = _FENCED_BLOCK_RE.sub("", md_text)
+    matches = _SECTION_H2_RE.findall(stripped)
+    if not matches:
+        return ""
+    heading = matches[-1].strip()
+    heading = re.sub(r"\s+#+$", "", heading).strip()
+    return heading
+
+
+def _build_prompt_payload(
+    base_prompt: str,
+    start_page_1based: int,
+    end_page_1based: int,
+    total_book_pages: int,
+    current_section: str,
+) -> str:
+    """Inject page range and current_section cleanly into the Gemini prompt payload."""
+    clean_sec = current_section.strip()
+    sec_value = clean_sec if clean_sec else "NONE"
+    rendered_prompt = base_prompt.replace("{current_section}", sec_value)
+    if clean_sec:
+        section_line = (
+            f'current_section: "{clean_sec}" — continue directly under this section '
+            f'(using ### subsections) unless a clear new section title slide appears in these pages.'
+        )
+    else:
+        section_line = (
+            'current_section: NONE — establish the first ## section heading in Italian from these pages.'
+        )
+    return (
+        f"{rendered_prompt}\n\n"
+        f"(Context: These are pages {start_page_1based} to {end_page_1based} "
+        f"of a {total_book_pages}-page document.\n"
+        f"{section_line})"
+    )
+
+
 def process_book(
     api_key: str,
     pdf_path: str | Path,
@@ -242,7 +311,7 @@ def process_book(
     max_output_tokens: int = 65536,
     input_cost_per_1m: float = INPUT_COST_PER_1M,
     output_cost_per_1m: float = OUTPUT_COST_PER_1M,
-    max_retries: int = 0,
+    max_retries: int = 3,
     progress_callback: ProgressCallback | None = None,
     telemetry_callback: TelemetryCallback | None = None,
     cancel_event: threading.Event | None = None,
@@ -270,6 +339,13 @@ def process_book(
     # 1. Inspect progress.json and PDF page count BEFORE touching genai.Client
     state = load_progress(prog_path)
     last_processed_page = int(state["last_processed_page"])
+    current_section = str(state.get("current_section", "") or "").strip()
+    if not current_section and last_processed_page > 0 and out_path.is_file():
+        try:
+            current_section = _extract_last_section_heading(out_path.read_text(encoding="utf-8"))
+            state["current_section"] = current_section
+        except OSError:
+            pass
 
     with open(src_path, "rb") as pdf_file:
         reader = PdfReader(pdf_file)
@@ -399,10 +475,12 @@ def process_book(
                     pdf_buffer.close()
                     writer.close()
 
-                prompt_payload = (
-                    f"{clean_prompt}\n\n"
-                    f"(Context: These are pages {start_page + 1} to {end_page} "
-                    f"of a {total_book_pages}-page document.)"
+                prompt_payload = _build_prompt_payload(
+                    clean_prompt,
+                    start_page + 1,
+                    end_page,
+                    total_book_pages,
+                    current_section,
                 )
 
                 response = None
@@ -467,6 +545,12 @@ def process_book(
                     out_file.flush()
                     os.fsync(out_file.fileno())
 
+                # Update active section heading if the chunk introduced a new ## heading
+                detected_section = _extract_last_section_heading(response_text)
+                if detected_section:
+                    current_section = detected_section
+                state["current_section"] = current_section
+
                 # Update cumulative ledger and write atomically
                 state["last_processed_page"] = end_page
                 usage = state["api_usage"]
@@ -493,6 +577,7 @@ def process_book(
                     "free_tier_mode": (input_cost_per_1m == 0.0 and output_cost_per_1m == 0.0),
                     "state": {
                         "last_processed_page": state["last_processed_page"],
+                        "current_section": state["current_section"],
                         "api_usage": dict(usage),
                     },
                 }
