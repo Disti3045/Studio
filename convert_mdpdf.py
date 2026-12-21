@@ -190,21 +190,26 @@ def sanitize_mermaid_source(source: str) -> str:
     text = _MMD_BRACKET_LABEL_RE.sub(_fix_rect_node, text)
 
     # 4. Fix nested unescaped brackets/quotes inside already-quoted node labels
+    _mmd_edge_alt = (
+        r"<-\.->|<-->|<==>|\-\.->|-->|==>|\-\.-|---|===|~~~|o--o|x--x|--[ox]"
+        r"|--\s|-\.\s|==\s"
+    )
+    _mmd_inner_edge_re = re.compile(rf'"\]\s*(?:{_mmd_edge_alt})')
+    _mmd_quoted_node_re = re.compile(
+        rf'(\b[A-Za-z_][A-Za-z0-9_]*)\["([^\n]+?)"\](?=\s*(?:$|{_mmd_edge_alt}|;|[|&]))',
+        flags=re.MULTILINE,
+    )
+
     def _fix_nested_quotes(m: re.Match[str]) -> str:
         node_id, inner = m.group(1), m.group(2)
         if node_id.lower() in {"subgraph", "click", "style"}:
             return m.group(0)
-        if "-->" in inner or "---" in inner:
+        if _mmd_inner_edge_re.search(inner):
             return m.group(0)
         cleaned = inner.replace('["', '(').replace('"]', ')').replace('"', "'")
         return f'{node_id}["{_sanitize_mermaid_label(cleaned)}"]'
 
-    text = re.sub(
-        r'(\b[A-Za-z_][A-Za-z0-9_]*)\["([^\n]+)"\](?=\s*(?:$|-->|---|;|[|&]))',
-        _fix_nested_quotes,
-        text,
-        flags=re.MULTILINE,
-    )
+    text = _mmd_quoted_node_re.sub(_fix_nested_quotes, text)
 
     return text
 
