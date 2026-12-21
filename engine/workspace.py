@@ -155,6 +155,7 @@ class Workspace:
         self.pages_dir = self.run_dir / "pages"
         self.text_dir = self.run_dir / "text"
         self.debug_dir = self.run_dir / "debug"
+        self.assets_dir = self.run_dir / "assets"
         self.output_dir = self.run_dir / "output"
 
         self._ensure_dirs()
@@ -162,7 +163,7 @@ class Workspace:
         self._init_schema()
 
     def _ensure_dirs(self) -> None:
-        for d in (self.run_dir, self.pages_dir, self.text_dir, self.debug_dir, self.output_dir):
+        for d in (self.run_dir, self.pages_dir, self.text_dir, self.debug_dir, self.assets_dir, self.output_dir):
             d.mkdir(parents=True, exist_ok=True)
 
     def _open_db(self) -> sqlite3.Connection:
@@ -463,6 +464,7 @@ class Workspace:
         global_page: int | None = None,
         content_type: ContentType | None = None,
         verification_state: VerificationState | None = None,
+        exclude_superseded: bool = False,
     ) -> list[ContentRecord]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -478,6 +480,9 @@ class Workspace:
         if verification_state is not None:
             clauses.append("r.verification_state = ?")
             params.append(verification_state.value)
+        if exclude_superseded:
+            clauses.append("r.verification_state != ?")
+            params.append(VerificationState.SUPERSEDED.value)
 
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = f"SELECT DISTINCT r.* FROM records r {join} {where} ORDER BY r.id ASC"
