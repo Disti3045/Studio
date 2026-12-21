@@ -7,3 +7,5 @@ dist/
 output/
 StudyGuide Studio.spec
 prompt.txt
+runs/
+tests/
