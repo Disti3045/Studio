@@ -9,3 +9,4 @@ StudyGuide Studio.spec
 prompt.txt
 runs/
 tests/
+smoke_test_out/

@@ -68,7 +68,7 @@ _MERMAID_HEADER_RE = re.compile(
 _MERMAID_SPACE_BRACKET_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\s+\[")
 _MERMAID_UNQUOTED_BRACKET_RE = re.compile(r'\b[A-Za-z_][A-Za-z0-9_]*\[(?!")[^\]]+\]')
 _MERMAID_HTML_TAG_RE = re.compile(r"</?(?:b|i|em|strong|span)\b[^>]*>", re.IGNORECASE)
-_MERMAID_EXT_ARROW_RE = re.compile(r"<-\.->|-\.->|-\.-|<-->")
+_MERMAID_EXT_ARROW_RE = re.compile(r"<==>|o--o|x--x|~~~")
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 

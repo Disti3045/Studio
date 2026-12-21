@@ -877,6 +877,105 @@ code {{
 }}
 
 /* ---- Math (KaTeX) ---- */
+img {{
+  display: block;
+  max-width: 100%;
+  max-height: 90mm;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 6px;
+  border: 1px solid #E2E8F0;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}}
+
+/* Single standalone image */
+figure.fig-single {{
+  margin: 0.7em auto 0.85em auto;
+  text-align: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}}
+
+figure.fig-single img {{
+  max-width: 92%;
+  max-height: 95mm;
+  object-fit: contain;
+}}
+
+/* 2+ consecutive images grouped into one horizontal row */
+.fig-row {{
+  display: table;
+  table-layout: fixed;
+  width: 100%;
+  margin: 0.7em 0 0.85em 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}}
+
+.fig-row .fig-cell {{
+  display: table-cell;
+  vertical-align: middle;
+  text-align: center;
+  padding: 0 1.5mm;
+}}
+
+.fig-row .fig-cell img {{
+  max-width: 100%;
+  max-height: 70mm;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  object-fit: contain;
+}}
+
+.fig-row.fig-count-2 .fig-cell img {{
+  max-height: 82mm;
+}}
+
+.fig-row.fig-count-3 .fig-cell img {{
+  max-height: 70mm;
+}}
+
+.fig-row.fig-count-4 .fig-cell img {{
+  max-height: 55mm;
+}}
+
+figure.fig-single figcaption,
+.fig-row .fig-cell figcaption {{
+  margin-top: 1.8mm;
+  font-size: 8pt;
+  line-height: 1.25;
+  color: var(--ink-soft);
+  text-align: center;
+}}
+
+/* Fallback for ungrouped images (removed break-after: avoid chaining) */
+p:has(> img) {{
+  text-align: center;
+  margin: 0.7em 0 0.25em 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}}
+
+p:has(> img) + p:has(> em:only-child) {{
+  text-align: center;
+  font-size: 8.5pt;
+  color: var(--ink-soft);
+  margin: 0 0 0.9em 0;
+}}
+
+h1 + p:has(> em:only-child),
+h2 + p:has(> em:only-child),
+h3 + p:has(> em:only-child) {{
+  font-size: 8.5pt;
+  color: var(--ink-soft);
+  margin: -0.15em 0 0.65em 0;
+  break-after: avoid;
+  page-break-after: avoid;
+}}
+
 .math-display-wrap {{
   margin: 0.7em 0;
   padding: 6px 10px;
@@ -968,6 +1067,149 @@ def _build_html_document(
             tbl.classList.add("table-keep-together");
           }}
         }});
+
+        // 0.5. Group consecutive standalone images into horizontal rows (max 3 per row)
+        function isIgnorableNode(node) {{
+          if (node.nodeType === Node.COMMENT_NODE) return true;
+          if (node.nodeType === Node.TEXT_NODE) return node.textContent.trim() === "";
+          return node.nodeType === Node.ELEMENT_NODE && node.tagName === "BR";
+        }}
+
+        function isCaptionOnlyP(el) {{
+          if (!el || el.tagName !== "P") return false;
+          let foundEm = false;
+          for (const node of el.childNodes) {{
+            if (isIgnorableNode(node)) continue;
+            if (node.nodeType === Node.ELEMENT_NODE && node.tagName === "EM" && !foundEm) {{
+              foundEm = true;
+              continue;
+            }}
+            return false;
+          }}
+          return foundEm;
+        }}
+
+        function extractImageItems(el) {{
+          if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
+          if (el.tagName === "FIGURE" && !el.classList.contains("mermaid-card")) {{
+            const imgs = el.querySelectorAll("img");
+            if (imgs.length !== 1) return null;
+            const cap = el.querySelector("figcaption");
+            return [{{ img: imgs[0], captionHtml: cap ? cap.innerHTML : null }}];
+          }}
+          if (el.tagName !== "P") return null;
+
+          const items = [];
+          for (const node of el.childNodes) {{
+            if (isIgnorableNode(node)) continue;
+            if (node.nodeType === Node.ELEMENT_NODE && node.tagName === "IMG") {{
+              items.push({{ img: node, captionHtml: null }});
+              continue;
+            }}
+            if (
+              node.nodeType === Node.ELEMENT_NODE &&
+              node.tagName === "EM" &&
+              items.length > 0 &&
+              items[items.length - 1].captionHtml === null
+            ) {{
+              items[items.length - 1].captionHtml = node.innerHTML;
+              continue;
+            }}
+            // Mixed prose + image; leave untouched
+            return null;
+          }}
+          return items.length > 0 ? items : null;
+        }}
+
+        function cleanImgElement(img) {{
+          img.removeAttribute("width");
+          img.removeAttribute("height");
+          img.removeAttribute("style");
+          return img;
+        }}
+
+        function buildCell(item, cls) {{
+          const fig = document.createElement("figure");
+          fig.className = cls;
+          fig.appendChild(cleanImgElement(item.img));
+          if (item.captionHtml !== null && item.captionHtml.trim() !== "") {{
+            const cap = document.createElement("figcaption");
+            cap.innerHTML = item.captionHtml;
+            fig.appendChild(cap);
+          }}
+          return fig;
+        }}
+
+        function splitIntoRows(total, maxPerRow) {{
+          if (total <= maxPerRow) return [total];
+          const numRows = Math.ceil(total / maxPerRow);
+          const base = Math.floor(total / numRows);
+          const rem = total % numRows;
+          const sizes = [];
+          for (let r = 0; r < numRows; r++) {{
+            sizes.push(base + (r < rem ? 1 : 0));
+          }}
+          return sizes;
+        }}
+
+        function groupConsecutiveImages(root) {{
+          const MAX_PER_ROW = 3; // set to 4 to force 4-up onto one row
+          const children = Array.from(root.children);
+          let i = 0;
+          while (i < children.length) {{
+            const runItems = [];
+            const runNodes = [];
+            let j = i;
+            while (j < children.length) {{
+              const el = children[j];
+              const items = extractImageItems(el);
+              if (!items) break;
+              runNodes.push(el);
+              if (
+                items.length === 1 &&
+                items[0].captionHtml === null &&
+                j + 1 < children.length &&
+                isCaptionOnlyP(children[j + 1])
+              ) {{
+                items[0].captionHtml = children[j + 1].querySelector("em").innerHTML;
+                runNodes.push(children[j + 1]);
+                j += 1;
+              }}
+              for (const it of items) runItems.push(it);
+              j += 1;
+            }}
+
+            if (runItems.length === 0) {{
+              i += 1;
+              continue;
+            }}
+
+            const frag = document.createDocumentFragment();
+            if (runItems.length === 1) {{
+              frag.appendChild(buildCell(runItems[0], "fig-single"));
+            }} else {{
+              const rowSizes = splitIntoRows(runItems.length, MAX_PER_ROW);
+              let offset = 0;
+              for (const sz of rowSizes) {{
+                const row = document.createElement("div");
+                row.className = "fig-row fig-count-" + sz;
+                for (let k = 0; k < sz; k++) {{
+                  row.appendChild(buildCell(runItems[offset + k], "fig-cell"));
+                }}
+                frag.appendChild(row);
+                offset += sz;
+              }}
+            }}
+
+            runNodes[0].before(frag);
+            for (const n of runNodes) n.remove();
+            i = j;
+          }}
+        }}
+
+        const mainDoc = document.querySelector("main.study-doc");
+        if (mainDoc) groupConsecutiveImages(mainDoc);
+
 
         // 1. Render LaTeX formulas via KaTeX auto-render
         if (typeof window.renderMathInElement === "function") {{
@@ -1076,6 +1318,28 @@ def _build_html_document(
             }}
           }});
         }}
+
+        // 3. Wait for all images to load/decode before PDF export
+        const allImgs = Array.from(document.querySelectorAll("img"));
+        if (allImgs.length > 0) {{
+          await Promise.all(allImgs.map(img => new Promise(resolve => {{
+            const finish = () => {{
+              if (typeof img.decode === "function") {{
+                img.decode().catch(() => {{}}).finally(resolve);
+              }} else {{
+                resolve();
+              }}
+            }};
+            if (img.complete) {{
+              if (img.naturalWidth > 0) finish();
+              else resolve();
+              return;
+            }}
+            img.addEventListener("load", finish, {{ once: true }});
+            img.addEventListener("error", resolve, {{ once: true }});
+          }})));
+        }}
+
 
         if (document.fonts && document.fonts.ready) {{
           await document.fonts.ready;
