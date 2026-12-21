@@ -10,3 +10,5 @@ prompt.txt
 runs/
 tests/
 smoke_test_out/
+engine_signatures.txt
+output.txt
