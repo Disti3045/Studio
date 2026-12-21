@@ -1,0 +1,408 @@
+=== FILES ===
+convert_mdpdf.py (48,437 bytes)
+pdf_fuser.py (57,356 bytes)
+process_book.py (29,657 bytes)
+study_guide_app.py (109,242 bytes)
+engine\__init__.py (722 bytes)
+engine\extractor.py (20,202 bytes)
+engine\models.py (18,089 bytes)
+engine\pdf_ingest.py (30,800 bytes)
+engine\schemas.py (26,034 bytes)
+engine\synthesizer.py (25,148 bytes)
+engine\verifier.py (30,062 bytes)
+engine\workspace.py (25,002 bytes)
+
+=== ENGINE SIGNATURES ===
+
+--- engine\__init__.py ---
+
+--- engine\extractor.py ---
+class LLMRequest():  [L45-53]
+    system_prompt: str
+    user_prompt: str
+    image_paths: list[Path]
+    response_json_schema: dict[str, Any]
+    model_name: str
+    media_resolution: str
+    thinking_level: str
+    page_refs: list[int]
+class LLMResponse():  [L57-64]
+    text: str
+    model_name: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    latency_ms: int = 0
+    raw_metadata: dict[str, Any] = field(default_factory=dict)
+class LLMClient(Protocol):  [L67-68]
+    def generate_json(self, request: LLMRequest) -> LLMResponse  [L68-68]
+class RetryConfig():  [L72-76]
+    max_attempts: int = 4
+    base_delay_seconds: float = 2.0
+    max_delay_seconds: float = 45.0
+    jitter_seconds: float = 0.5
+def calculate_cost_usd(*, input_tokens: int, output_tokens: int, thinking_tokens: int, config: RunConfig, include_thinking_in_output_cost: bool=True) -> float  [L79-93]
+    # Estimate USD cost using RunConfig rates; returns 0.0 in free_tier_mode.
+def _is_retryable_exception(exc: Exception) -> bool  [L96-106]
+def _call_with_retries(fn: Callable[[], tuple[LLMResponse, Any]], *, retry: RetryConfig, is_cancelled: CancelCheck | None=None, sleep_fn: Callable[[float], None]=time.sleep) -> tuple[LLMResponse, Any, int]  [L109-137]
+class GoogleGenAIClient():  [L140-229]
+    # Thin lazy adapter over the `google-genai` SDK.
+    def __init__(self, api_key: str | None=None, *, client: Any | None=None) -> None  [L147-158]
+    def _build_thinking_config(self, thinking_level: str) -> Any | None  [L160-169]
+    def _build_generate_config(self, request: LLMRequest) -> Any  [L171-194]
+    def generate_json(self, request: LLMRequest) -> LLMResponse  [L196-229]
+class ExtractResult():  [L233-246]
+    total_selected: int
+    processed_pages: int = 0
+    skipped_pages: int = 0
+    failed_pages: list[int] = field(default_factory=list)
+    records_written: int = 0
+    records_superseded: int = 0
+    warnings_count: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    cost_usd: float = 0.0
+    cancelled: bool = False
+    elapsed_seconds: float = 0.0
+def _supersede_exclusive_page_records(ws: Workspace, global_page: int, extraction_pass: str) -> int  [L249-264]
+def extract_pages(ws: Workspace, client: LLMClient, *, pages: list[int] | None=None, max_pages: int | None=None, force: bool=False, retry: RetryConfig | None=None, extraction_pass: str='extract', include_thinking_in_output_cost: bool=True, fail_fast: bool=False, is_cancelled: CancelCheck | None=None, progress_callback: ProgressCallback | None=None, telemetry_callback: TelemetryCallback | None=None, sleep_fn: Callable[[float], None]=time.sleep) -> ExtractResult  [L267-542]
+
+--- engine\models.py ---
+def utc_now_iso() -> str  [L15-17]
+    # Return current UTC timestamp in ISO-8601 format (seconds precision).
+def canonical_json(obj: Any) -> str  [L20-22]
+    # Serialize any JSON-compatible value deterministically for hashing.
+def compute_checksum(*, page_refs: list[int], content_type: str, raw_content: str, payload: dict[str, Any], number_locale: str='unknown') -> str  [L25-43]
+    # Compute a deterministic SHA-256 checksum for a ContentRecord.
+def sha256_file(path: Path, chunk_size: int=1024 * 1024) -> str  [L46-52]
+    # Stream-hash a file with SHA-256 without loading it all into memory.
+class RunStatus(str, Enum):  [L55-61]
+class PageStatus(str, Enum):  [L64-72]
+class ContentType(str, Enum):  [L75-83]
+class VerificationState(str, Enum):  [L86-91]
+class NumberLocale(str, Enum):  [L94-98]
+class QASeverity(str, Enum):  [L101-105]
+def _coerce_enum(enum_cls: type[Enum], value: Any, default: Enum) -> Any  [L108-114]
+def _normalize_page_refs(page_refs: list[int] | tuple[int, ...] | set[int]) -> list[int]  [L117-118]
+class RunConfig():  [L122-165]
+    # Snapshot of settings used for a run (costs tracked in USD to match GUI).
+    model_name: str = ''
+    media_resolution: str = 'MEDIA_RESOLUTION_HIGH'
+    thinking_level: str = 'HIGH'
+    input_cost_per_1m_usd: float = 0.0
+    output_cost_per_1m_usd: float = 0.0
+    free_tier_mode: bool = False
+    default_locale: NumberLocale = NumberLocale.UNKNOWN
+    chunk_size: int = 1
+    render_dpi: int = 200
+    extra: dict[str, Any] = field(default_factory=dict)
+    def to_dict(self) -> dict[str, Any]  [L136-148]
+    def from_dict(cls, data: dict[str, Any]) -> RunConfig  [L151-165]
+class Manifest():  [L169-267]
+    # Top-level run descriptor persisted atomically to manifest.json.
+    run_id: str
+    source_pdf_path: str
+    source_pdf_sha256: str
+    total_pages: int
+    start_page: int = 1
+    end_page: int | None = None
+    engine_version: str = ENGINE_VERSION
+    schema_version: int = SCHEMA_VERSION
+    status: RunStatus = RunStatus.CREATED
+    active_phase: str = 'init'
+    created_at: str = field(default_factory=utc_now_iso)
+    updated_at: str = field(default_factory=utc_now_iso)
+    config: RunConfig = field(default_factory=RunConfig)
+    totals: dict[str, Any] = field(default_factory=lambda: {'input_tokens': 0, 'output_tokens': 0, 'thinking_tokens': 0, 'estimated_cost_usd': 0.0})
+    output_md_path: str | None = None
+    baseline_md_path: str | None = None
+    notes: str = ''
+    def __post_init__(self) -> None  [L197-205]
+    def selected_pages(self) -> range  [L208-211]
+    def touch(self) -> None  [L213-214]
+    def to_dict(self) -> dict[str, Any]  [L216-235]
+    def from_dict(cls, data: dict[str, Any]) -> Manifest  [L238-267]
+class PageRecord():  [L271-319]
+    # Tracks per-page artifacts and lifecycle status using 1-based global PDF page numbers.
+    global_page: int
+    status: PageStatus = PageStatus.PENDING
+    printed_page_label: str | None = None
+    image_path: str | None = None
+    image_sha256: str | None = None
+    text_path: str | None = None
+    text_sha256: str | None = None
+    char_count: int = 0
+    retry_count: int = 0
+    last_error: str | None = None
+    updated_at: str = field(default_factory=utc_now_iso)
+    def __post_init__(self) -> None  [L286-288]
+    def to_dict(self) -> dict[str, Any]  [L290-303]
+    def from_dict(cls, data: dict[str, Any]) -> PageRecord  [L306-319]
+class ContentRecord():  [L323-400]
+    # Structured extracted item aligned with tests/fixtures/expected_discrepancies.json.
+    id: str
+    page_refs: list[int]
+    content_type: ContentType
+    raw_content: str
+    payload: dict[str, Any] = field(default_factory=dict)
+    verification_state: VerificationState = VerificationState.UNVERIFIED
+    checksum: str = ''
+    number_locale: NumberLocale = NumberLocale.UNKNOWN
+    references: list[str] = field(default_factory=list)
+    extraction_pass: str = 'extract'
+    updated_at: str = field(default_factory=utc_now_iso)
+    def __post_init__(self) -> None  [L338-351]
+    def compute_expected_checksum(self) -> str  [L353-360]
+    def verify_checksum(self) -> bool  [L362-363]
+    def to_dict(self) -> dict[str, Any]  [L365-378]
+    def from_dict(cls, data: dict[str, Any]) -> ContentRecord  [L381-400]
+class QAIssue():  [L404-452]
+    # Deterministic or model-assisted QA finding attached to pages/records.
+    rule_id: str
+    severity: QASeverity
+    message: str
+    page_refs: list[int]
+    record_id: str | None = None
+    expected: str | None = None
+    observed: str | None = None
+    evidence: dict[str, Any] = field(default_factory=dict)
+    resolved: bool = False
+    issue_id: int | None = None
+    created_at: str = field(default_factory=utc_now_iso)
+    def __post_init__(self) -> None  [L419-421]
+    def to_dict(self) -> dict[str, Any]  [L423-436]
+    def from_dict(cls, data: dict[str, Any]) -> QAIssue  [L439-452]
+class TelemetryEntry():  [L456-484]
+    # Append-only LLM usage/cost entry (USD, aligned with process_book.py).
+    phase: str
+    model_name: str
+    page_refs: list[int] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    cost_usd: float = 0.0
+    free_tier_mode: bool = False
+    latency_ms: int = 0
+    notes: str = ''
+    entry_id: int | None = None
+    created_at: str = field(default_factory=utc_now_iso)
+    def __post_init__(self) -> None  [L472-473]
+    def to_callback_dict(self, state: dict[str, Any] | None=None) -> dict[str, Any]  [L475-484]
+        # Match the telemetry_callback dict shape expected by study_guide_app.py.
+
+--- engine\pdf_ingest.py ---
+def _is_plausible_slide_number(num_str: str) -> bool  [L50-55]
+def normalize_extracted_text(raw: str) -> str  [L58-68]
+    # Normalize line endings to LF, strip null bytes, and trim trailing spaces per line.
+def _match_label_in_line(line: str) -> str | None  [L71-97]
+def detect_printed_page_label(text: str, *, pdf_catalog_label: str | None=None, global_page: int | None=None) -> tuple[str | None, str | None]  [L100-138]
+    # Return (printed_page_label, source) where source is 'pdf_label', 'footer', or 'header'.
+def _atomic_write_text(path: Path, text: str) -> None  [L141-156]
+def _atomic_save_png_from_pil(pil_img: Any, target: Path) -> None  [L159-172]
+def _crop_normalized(pil_img: Any, bbox: tuple[float, float, float, float]) -> Any  [L175-188]
+class _PdfBackend(Protocol):  [L191-205]
+    name: str
+    total_pages: int
+    def extract_text(self, page_index: int) -> str  [L195-195]
+    def get_catalog_label(self, page_index: int) -> str | None  [L196-196]
+    def render_page_png(self, page_index: int, target: Path, *, dpi: int, bbox: tuple[float, float, float, float] | None=None) -> None  [L197-204]
+    def close(self) -> None  [L205-205]
+def _load_pypdf_catalog_labels(pdf_path: Path) -> list[str] | None  [L208-225]
+    # Return PDF /PageLabels list only if the PDF catalog explicitly defines /PageLabels.
+class _PyMuPDFBackend():  [L228-289]
+    def __init__(self, pdf_path: Path) -> None  [L231-239]
+    def extract_text(self, page_index: int) -> str  [L241-244]
+    def get_catalog_label(self, page_index: int) -> str | None  [L246-249]
+    def render_page_png(self, page_index: int, target: Path, *, dpi: int, bbox: tuple[float, float, float, float] | None=None) -> None  [L251-286]
+    def close(self) -> None  [L288-289]
+class _PyPdfium2Backend():  [L292-348]
+    def __init__(self, pdf_path: Path) -> None  [L295-300]
+    def extract_text(self, page_index: int) -> str  [L302-312]
+    def get_catalog_label(self, page_index: int) -> str | None  [L314-318]
+    def render_page_png(self, page_index: int, target: Path, *, dpi: int, bbox: tuple[float, float, float, float] | None=None) -> None  [L320-345]
+    def close(self) -> None  [L347-348]
+def _open_backend(pdf_path: Path, backend: BackendName='auto') -> _PdfBackend  [L351-374]
+class PdfInfo():  [L378-382]
+    path: Path
+    total_pages: int
+    backend: str
+    has_explicit_page_labels: bool
+class IngestResult():  [L386-396]
+    backend: str
+    render_dpi: int
+    total_selected: int
+    processed_pages: int = 0
+    skipped_pages: int = 0
+    failed_pages: list[int] = field(default_factory=list)
+    low_text_pages: list[int] = field(default_factory=list)
+    label_sources: dict[str, int] = field(default_factory=dict)
+    cancelled: bool = False
+    elapsed_seconds: float = 0.0
+def probe_pdf_info(pdf_path: Path, *, backend: BackendName='auto') -> PdfInfo  [L399-414]
+    # Inspect a PDF's page count and catalog /PageLabels presence without rendering.
+def render_single_page(pdf_path: Path, global_page: int, output_path: Path, *, dpi: int=300, bbox: tuple[float, float, float, float] | None=None, backend: BackendName='auto') -> Path  [L417-437]
+    # Render one 1-based global PDF page (or normalized top-left bbox crop) to PNG.
+def _artifact_is_valid(ws: Workspace, relpath: str | None, expected_sha: str | None) -> bool  [L440-444]
+def _advance_status(current: PageStatus, target: PageStatus, *, force: bool) -> PageStatus  [L447-452]
+def ingest_pdf(ws: Workspace, *, dpi: int | None=None, backend: BackendName='auto', pages: list[int] | None=None, force: bool=False, verify_pdf_sha: bool=True, low_text_threshold: int=40, fail_fast: bool=False, is_cancelled: CancelCheck | None=None, progress_callback: ProgressCallback | None=None) -> IngestResult  [L455-616]
+    # Render per-page PNGs, extract native text, and detect printed slide labels.
+class ImageCandidate():  [L620-625]
+    id: str
+    bbox: tuple[float, float, float, float]
+    width_px: int
+    height_px: int
+    xref: int
+def _rect_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float  [L628-642]
+def _smask_fractions(doc: Any, pymupdf_mod: Any, smask_xref: int) -> tuple[float, float] | None  [L645-667]
+    # Return sampled (transparent_frac, semi_transparent_frac) from an smask, or None.
+def _extract_pdf_image_candidates_cached(pdf_path_str: str, mtime_ns: int, file_size: int) -> dict[int, tuple[ImageCandidate, ...]]  [L671-806]
+def extract_pdf_image_candidates(pdf_path: Path) -> dict[int, list[ImageCandidate]]  [L809-816]
+    # Return {1-based global_page: [ImageCandidate, ...]} for non-chrome embedded images.
+def render_candidate_overlay_png(page_png: Path, candidates: list[ImageCandidate], *, max_width: int=1600) -> Path  [L819-870]
+    # Create a temporary PNG copy of page_png with high-contrast c1/c2/... boxes.
+
+--- engine\schemas.py ---
+class SchemaValidationError(ValueError):  [L124-125]
+    # Raised when an LLM extraction response violates the JSON contract.
+def strip_code_fences(raw_text: str) -> str  [L128-131]
+def detect_number_locale(text: str) -> NumberLocale  [L134-169]
+def build_page_user_prompt(*, global_page: int, total_pages: int, printed_page_label: str | None, native_text: str, default_locale: NumberLocale=NumberLocale.UNKNOWN, image_candidates: list[dict[str, Any]] | None=None) -> str  [L172-212]
+class ExtractedItem():  [L216-222]
+    content_type: ContentType
+    page_refs: list[int]
+    raw_content: str
+    payload: dict[str, Any]
+    number_locale: NumberLocale
+    references: list[str] = field(default_factory=list)
+class PageExtractionResult():  [L226-232]
+    page_language: str
+    slide_title: str | None
+    page_summary: str
+    is_blank_or_cover: bool
+    items: list[ExtractedItem]
+    warnings: list[str] = field(default_factory=list)
+def _parse_payload_field(raw_item: dict[str, Any], idx: int) -> dict[str, Any]  [L235-261]
+def _normalize_apostrophes(value: Any) -> Any  [L264-271]
+def _clean_opt_str(value: Any) -> str | None  [L274-278]
+def _normalize_text_payload(payload: dict[str, Any], idx: int, warnings: list[str]) -> None  [L281-295]
+def _normalize_diagram_payload(payload: dict[str, Any], idx: int, warnings: list[str]) -> None  [L298-349]
+def parse_and_validate_extraction(raw_text: str, *, allowed_pages: list[int], default_page: int, printed_page_label: str | None=None, image_candidates: dict[str, list[float]] | None=None) -> PageExtractionResult  [L352-516]
+def to_content_records(extraction: PageExtractionResult, *, anchor_page: int, extraction_pass: str='extract') -> list[ContentRecord]  [L519-546]
+
+--- engine\synthesizer.py ---
+class SynthesizeResult():  [L58-69]
+    md_path: str
+    title: str
+    records_included: int = 0
+    records_skipped_cover: int = 0
+    images_embedded: int = 0
+    images_needed_fallback: int = 0
+    diagrams_rendered: int = 0
+    pages_synthesized: int = 0
+    audit_ok: bool = True
+    audit_issues: list[str] = field(default_factory=list)
+    report_path: str = ''
+class PdfExportResult():  [L73-79]
+    md_path: str
+    pdf_path: str
+    title: str
+    size_bytes: int = 0
+    mermaid_warnings: int = 0
+    messages: list[str] = field(default_factory=list)
+def _s(value: Any) -> str  [L82-83]
+def _norm(text: str) -> str  [L86-89]
+def _extract_numbers(text: str) -> list[str]  [L92-95]
+def _derive_doc_title(ws: Workspace, explicit_title: str | None=None) -> str  [L98-103]
+def _load_page_debug(ws: Workspace, global_page: int) -> dict[str, Any]  [L106-114]
+def _escape_md_cell(value: Any) -> str  [L117-118]
+def _escape_alt(text: str) -> str  [L121-122]
+def _ensure_mermaid_header(hint: str) -> str  [L125-133]
+def _sanitize_mermaid(hint: str) -> str  [L136-142]
+def _render_text(rec: ContentRecord) -> str  [L145-181]
+def _render_definition(rec: ContentRecord) -> str  [L184-198]
+def _render_diagram(rec: ContentRecord, slide_title: str) -> tuple[str, bool]  [L201-264]
+def _render_table(rec: ContentRecord) -> str  [L267-301]
+def _render_formula(rec: ContentRecord) -> str  [L304-333]
+def _render_exercise(rec: ContentRecord) -> str  [L336-351]
+def _render_image_ref(rec: ContentRecord, ws: Workspace, md_dir: Path) -> tuple[str, bool]  [L354-368]
+def _render_graph(rec: ContentRecord, ws: Workspace, md_dir: Path) -> tuple[str, bool | None]  [L371-401]
+def _audit_markdown(md_text: str, md_dir: Path, included_records: list[ContentRecord]) -> tuple[bool, list[str], dict[str, Any]]  [L404-477]
+def synthesize_run(ws: Workspace, *, output_md_path: Path | None=None, title: str | None=None, pages: list[int] | None=None, update_page_status: bool=True) -> SynthesizeResult  [L480-621]
+    # Build output/final_study_guide.md deterministically from active verified records.
+def _rewrite_relative_images_to_file_uris(md_text: str, base_dir: Path) -> str  [L624-634]
+def export_study_guide_pdf(ws: Workspace, *, md_path: Path | None=None, output_pdf_path: Path | None=None, title: str | None=None, paper_size: str='A4', offline_assets_dir: Path | None=None, keep_html: bool=False, lang: str='it', progress_callback: Callable[[str], None] | None=None) -> PdfExportResult  [L637-706]
+    # Export the synthesized Markdown study guide to PDF via convert_mdpdf.
+
+--- engine\verifier.py ---
+class VerifyResult():  [L77-89]
+    records_checked: int = 0
+    verified_records: int = 0
+    needs_review_records: int = 0
+    failed_records: int = 0
+    pages_verified: int = 0
+    pages_qa_flagged: int = 0
+    assets_cropped: int = 0
+    assets_reused: int = 0
+    assets_skipped_cover: int = 0
+    issues_total: int = 0
+    issues_by_severity: dict[str, int] = field(default_factory=dict)
+    report_path: str = ''
+def _normalize_for_match(text: str) -> str  [L92-98]
+def _extract_tokens(text: str) -> list[str]  [L101-103]
+def _extract_numbers(text: str) -> list[str]  [L106-109]
+def _load_page_debug(ws: Workspace, global_page: int) -> dict[str, Any]  [L112-120]
+def _inspect_png(path: Path) -> tuple[bool, dict[str, Any]]  [L123-149]
+def _validate_bbox(bbox: Any) -> tuple[float, float, float, float] | None  [L152-160]
+def _check_empty_content(rec: ContentRecord, issues: list[QAIssue]) -> None  [L163-211]
+def _check_text_grounding(rec: ContentRecord, native_text: str, issues: list[QAIssue]) -> dict[str, Any]  [L214-271]
+def _check_numbers(rec: ContentRecord, native_text: str, issues: list[QAIssue]) -> None  [L274-343]
+def _check_diagram(rec: ContentRecord, issues: list[QAIssue]) -> None  [L346-537]
+def _check_and_crop_image(ws: Workspace, rec: ContentRecord, page_debug: dict[str, Any], *, crop_images: bool, force_recrop: bool, asset_dpi: int, checksum_ok: bool, issues: list[QAIssue], result: VerifyResult) -> dict[str, Any]  [L540-631]
+def verify_run(ws: Workspace, *, pages: list[int] | None=None, crop_images: bool=True, force_recrop: bool=False, asset_dpi: int=150, clear_existing: bool=True) -> VerifyResult  [L634-823]
+    # Run deterministic Stage 3 verification and crop active image_ref assets to assets/.
+
+--- engine\workspace.py ---
+def _slugify(value: str, max_len: int=40) -> str  [L118-120]
+def _atomic_write_text(path: Path, text: str) -> None  [L123-139]
+    # Write UTF-8 LF text atomically (Windows-safe: close handle before os.replace).
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None  [L142-143]
+class Workspace():  [L146-672]
+    # Crash-safe workspace combining atomic manifest.json + SQLite WAL state.db.
+    def __init__(self, run_dir: Path, manifest: Manifest) -> None  [L149-163]
+    def _ensure_dirs(self) -> None  [L165-167]
+    def _open_db(self) -> sqlite3.Connection  [L169-176]
+    def _init_schema(self) -> None  [L178-184]
+    def _tx(self) -> Iterator[sqlite3.Connection]  [L187-193]
+    def __enter__(self) -> Workspace  [L195-196]
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None  [L198-199]
+    def close(self) -> None  [L201-206]
+    def create(cls, runs_root: Path, source_pdf: Path, total_pages: int, *, run_id: str | None=None, start_page: int=1, end_page: int | None=None, config: RunConfig | None=None, baseline_md_path: Path | None=None, notes: str='') -> Workspace  [L213-253]
+    def open(cls, run_dir: Path, *, verify_source_pdf: bool=True, expected_pdf_path: Path | None=None) -> Workspace  [L256-281]
+    def save_manifest(self) -> None  [L287-289]
+    def set_status(self, status: RunStatus, *, active_phase: str | None=None) -> None  [L291-295]
+    def page_image_path(self, global_page: int, ext: str='png') -> Path  [L301-302]
+    def page_text_path(self, global_page: int) -> Path  [L304-305]
+    def write_debug_json(self, name: str, payload: dict[str, Any]) -> Path  [L307-311]
+    def to_relpath(self, path: Path) -> str  [L313-314]
+    def resolve_relpath(self, relpath: str) -> Path  [L316-317]
+    def seed_pages(self, page_numbers: Iterable[int]) -> None  [L323-333]
+    def upsert_page(self, page: PageRecord) -> None  [L335-370]
+    def get_page(self, global_page: int) -> PageRecord | None  [L372-376]
+    def list_pages(self, *, status: PageStatus | None=None) -> list[PageRecord]  [L378-385]
+    def _row_to_page(row: sqlite3.Row) -> PageRecord  [L388-401]
+    def upsert_record(self, record: ContentRecord) -> None  [L407-408]
+    def upsert_records(self, records: Iterable[ContentRecord]) -> None  [L410-455]
+    def get_record(self, record_id: str) -> ContentRecord | None  [L457-459]
+    def query_records(self, *, global_page: int | None=None, content_type: ContentType | None=None, verification_state: VerificationState | None=None, exclude_superseded: bool=False) -> list[ContentRecord]  [L461-490]
+    def verify_all_record_checksums(self) -> list[str]  [L492-498]
+        # Return list of record IDs whose stored checksum does not match current content.
+    def _row_to_record(row: sqlite3.Row) -> ContentRecord  [L501-514]
+    def add_qa_issues(self, issues: Iterable[QAIssue]) -> list[int]  [L520-547]
+    def clear_qa_issues(self, *, rule_id: str | None=None) -> int  [L549-555]
+    def list_qa_issues(self, *, unresolved_only: bool=False, severity: QASeverity | None=None, rule_id: str | None=None) -> list[QAIssue]  [L557-594]
+    def record_telemetry(self, entry: TelemetryEntry) -> int  [L600-629]
+    def get_telemetry_totals(self) -> dict[str, Any]  [L631-647]
+    def set_checkpoint(self, name: str, payload: dict[str, Any]) -> None  [L649-660]
+    def get_checkpoint(self, name: str) -> dict[str, Any] | None  [L662-666]
+    def progress_summary(self) -> dict[str, int]  [L668-672]

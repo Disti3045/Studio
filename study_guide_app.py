@@ -81,6 +81,15 @@ from process_book import (
     reset_progress_pages,
 )
 
+from engine.models import sha256_file
+from engine_adapter import (
+    EngineWorker,
+    delete_v2_run_workspace,
+    empty_v2_snapshot,
+    load_v2_snapshot_for_pdf,
+    reset_v2_pages_keep_usage,
+)
+
 try:
     from pdf_fuser import PdfFuserWindow
 except ImportError:
@@ -111,6 +120,7 @@ def app_base_dir() -> Path:
 BASE_DIR = app_base_dir()
 BOOKS_DIR = BASE_DIR / "books"
 OUTPUT_DIR = BASE_DIR / "output"
+RUNS_DIR = BASE_DIR / "runs"
 PROMPT_FILE = BASE_DIR / "prompt.txt"
 EXTERNAL_FUSER_EXE = BASE_DIR / "PDF Fuser.exe"
 EXTERNAL_CONVERTER_PY = BASE_DIR / "convert_mdpdf.py"
@@ -119,6 +129,7 @@ EXTERNAL_CONVERTER_PY = BASE_DIR / "convert_mdpdf.py"
 def ensure_workspace_dirs() -> None:
     BOOKS_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
     if not PROMPT_FILE.exists():
         PROMPT_FILE.write_text(DEFAULT_PROMPT, encoding="utf-8")
 
@@ -442,6 +453,7 @@ def make_alert_icon(color: str = "#DC2626") -> QIcon:
 
 class TitleBar(QFrame):
     lock_requested = Signal()
+    mode_changed = Signal(str)
 
     def __init__(
         self,
@@ -451,6 +463,7 @@ class TitleBar(QFrame):
         *,
         initial_pill: str = "Ready",
         show_lock_btn: bool = False,
+        show_mode_toggle: bool = False,
     ):
         super().__init__(window)
         self.setObjectName("titleBar")
@@ -477,6 +490,35 @@ class TitleBar(QFrame):
         layout.addWidget(self.pill)
 
         layout.addStretch(1)
+
+        self._legacy_btn: QPushButton | None = None
+        self._v2_btn: QPushButton | None = None
+        if show_mode_toggle:
+            sw = QFrame()
+            sw.setObjectName("modeSwitchFrame")
+            sw.setFixedHeight(28)
+            sw.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            swl = QHBoxLayout(sw)
+            swl.setContentsMargins(2, 2, 2, 2)
+            swl.setSpacing(2)
+
+            self._legacy_btn = QPushButton("Legacy")
+            self._legacy_btn.setObjectName("modeSegBtn")
+            self._legacy_btn.setProperty("selected", True)
+            self._legacy_btn.setFixedHeight(22)
+            self._legacy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._legacy_btn.clicked.connect(lambda: self._emit_mode("legacy"))
+
+            self._v2_btn = QPushButton("Engine v2")
+            self._v2_btn.setObjectName("modeSegBtn")
+            self._v2_btn.setProperty("selected", False)
+            self._v2_btn.setFixedHeight(22)
+            self._v2_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._v2_btn.clicked.connect(lambda: self._emit_mode("v2"))
+
+            swl.addWidget(self._legacy_btn)
+            swl.addWidget(self._v2_btn)
+            layout.addWidget(sw, 0, Qt.AlignmentFlag.AlignVCenter)
 
         if show_lock_btn:
             lock_btn = QPushButton("  Lock Key")
@@ -511,6 +553,24 @@ class TitleBar(QFrame):
         self._close_btn.installEventFilter(self)
         self._close_btn.clicked.connect(self._window.close)
         layout.addWidget(self._close_btn)
+
+    def _emit_mode(self, mode: str) -> None:
+        self.set_mode(mode)
+        self.mode_changed.emit(mode)
+
+    def set_mode(self, mode: str) -> None:
+        if self._legacy_btn is None or self._v2_btn is None:
+            return
+        for btn, active in ((self._legacy_btn, mode == "legacy"), (self._v2_btn, mode == "v2")):
+            btn.setProperty("selected", active)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    def set_mode_enabled(self, enabled: bool) -> None:
+        if self._legacy_btn is not None:
+            self._legacy_btn.setEnabled(enabled)
+        if self._v2_btn is not None:
+            self._v2_btn.setEnabled(enabled)
 
     def set_pill(self, text: str, active: bool) -> None:
         self.pill.setText(text)
@@ -1012,11 +1072,14 @@ class UsageTelemetryCard(QFrame):
         *,
         last_chunk_telemetry: dict[str, Any] | None = None,
         free_tier_rates: bool = False,
+        pill_override: tuple[str, str] | None = None,
     ) -> None:
         last_p = int(state.get("last_processed_page", 0))
         u = state.get("api_usage", {})
 
-        if total_pages <= 0:
+        if pill_override is not None:
+            pill_text, pill_state = pill_override
+        elif total_pages <= 0:
             pill_text, pill_state = "Fresh", "idle"
         elif last_p == 0:
             pill_text, pill_state = f"0 / {total_pages}", "idle"
@@ -1154,6 +1217,7 @@ class StudyGuideWorker(QThread):
         self._thinking_level = thinking_level
         self._media_resolution = media_resolution
         self._cancel_event = threading.Event()
+
 
     def request_cancel(self) -> None:
         self._cancel_event.set()
@@ -1478,6 +1542,11 @@ def build_stylesheet() -> str:
             border-color: #2563EB;
             color: #FFFFFF;
         }}
+        #chipBtn:disabled, #chipBtn[dirty="true"]:disabled {{
+            background-color: #F1F5F9;
+            border-color: #E2E8F0;
+            color: #94A3B8;
+        }}
         #miniOutlineBtn {{
             background-color: #FFFFFF;
             border: 1px solid #DCE4EE;
@@ -1549,12 +1618,19 @@ def build_stylesheet() -> str:
             background-color: #FFFFFF;
             border: 1.5px solid #2563EB;
         }}
+        #promptFrame[locked="true"] {{
+            background-color: #F1F5F9;
+            border: 1.5px solid #E2E8F0;
+        }}
         #promptEdit {{
             background-color: transparent;
             border: none;
             padding: 10px 12px;
             font-size: 13px;
             color: #0F172A;
+        }}
+        #promptEdit:read-only, #promptEdit[locked="true"] {{
+            color: #64748B;
         }}
         #bookCard {{
             background-color: #FFFFFF;
@@ -1609,6 +1685,9 @@ def build_stylesheet() -> str:
         #settingLabel {{
             font-size: 12px;
             color: #334155;
+        }}
+        #settingLabel:disabled {{
+            color: #94A3B8;
         }}
         QSpinBox, QDoubleSpinBox, QComboBox {{
             background-color: #FFFFFF;
@@ -1665,6 +1744,11 @@ def build_stylesheet() -> str:
         }}
         QComboBox:disabled {{
             background-color: #F8FAFC;
+            color: #94A3B8;
+        }}
+        QSpinBox:disabled, QDoubleSpinBox:disabled {{
+            background-color: #F1F5F9;
+            border-color: #E2E8F0;
             color: #94A3B8;
         }}
         QCheckBox {{
@@ -1802,6 +1886,29 @@ def build_stylesheet() -> str:
             color: #DC2626;
         }}
         QSizeGrip {{ background: transparent; }}
+        #modeSwitchFrame {{
+            background-color: #F1F5F9;
+            border: 1px solid #DCE4EE;
+            border-radius: 10px;
+        }}
+        #modeSegBtn {{
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 7px;
+            padding: 0 10px;
+            font-size: 11px;
+            font-weight: 600;
+            color: #64748B;
+        }}
+        #modeSegBtn[selected="true"] {{
+            background-color: #FFFFFF;
+            border-color: #BFDBFE;
+            color: #1D4ED8;
+        }}
+        #modeSegBtn:disabled {{
+            color: #94A3B8;
+        }}
+
     """
 
 
@@ -2019,7 +2126,14 @@ class StudyGuideWindow(QWidget):
         super().__init__()
         self._secret_buf = secret_buf
         self._app_icon = app_icon
-        self._worker: StudyGuideWorker | None = None
+        self._worker: StudyGuideWorker | EngineWorker | None = None
+        self._engine_mode: str = "legacy"  # "legacy" | "v2"
+        self._last_chunk_telemetry: dict[str, Any] | None = None
+        self._sha_cache: dict[tuple[str, int, int], str] = {}
+        self._v2_run_dir: Path | None = None
+        self._v2_extracted_count: int = 0
+        self._v2_pending_count: int = 0
+        self._v2_pill_override: tuple[str, str] | None = None
         self._fuser_win: QWidget | None = None
         self._book_path: Path | None = None
         self._book_pages = 0
@@ -2049,9 +2163,16 @@ class StudyGuideWindow(QWidget):
         rl.setSpacing(0)
 
         self.title_bar = TitleBar(
-            self, "Studio", app_icon, initial_pill="Ready", show_lock_btn=True
+            self,
+            "Studio",
+            app_icon,
+            initial_pill="Ready",
+            show_lock_btn=True,
+            show_mode_toggle=True,
         )
         self.title_bar.lock_requested.connect(self._on_lock_clicked)
+        self.title_bar.mode_changed.connect(self._on_engine_mode_changed)
+
         rl.addWidget(self.title_bar)
 
         body = QVBoxLayout()
@@ -2069,9 +2190,9 @@ class StudyGuideWindow(QWidget):
 
         prompt_hdr = QHBoxLayout()
         prompt_hdr.setContentsMargins(4, 0, 2, 0)
-        p_cap = QLabel("STUDY GUIDE PROMPT")
-        p_cap.setObjectName("sectionCaption")
-        prompt_hdr.addWidget(p_cap)
+        self.prompt_cap_lbl = QLabel("STUDY GUIDE PROMPT")
+        self.prompt_cap_lbl.setObjectName("sectionCaption")
+        prompt_hdr.addWidget(self.prompt_cap_lbl)
         prompt_hdr.addStretch(1)
 
         self.load_prompt_btn = QPushButton("Load")
@@ -2163,8 +2284,8 @@ class StudyGuideWindow(QWidget):
         sg.setHorizontalSpacing(8)
         sg.setVerticalSpacing(6)
 
-        lbl_chunk = QLabel("Pages / chunk")
-        lbl_chunk.setObjectName("settingLabel")
+        self.lbl_chunk = QLabel("Pages / chunk")
+        self.lbl_chunk.setObjectName("settingLabel")
         self.chunk_spin = QSpinBox()
         self.chunk_spin.setRange(1, 60)
         self.chunk_spin.setValue(5)
@@ -2179,7 +2300,7 @@ class StudyGuideWindow(QWidget):
         self.delay_spin.setFixedHeight(28)
         self.delay_spin.setFixedWidth(64)
 
-        sg.addWidget(lbl_chunk, 0, 0)
+        sg.addWidget(self.lbl_chunk, 0, 0)
         sg.addWidget(self.chunk_spin, 0, 1)
         sg.addWidget(lbl_delay, 0, 2)
         sg.addWidget(self.delay_spin, 0, 3)
@@ -2327,7 +2448,18 @@ class StudyGuideWindow(QWidget):
         self.out_folder_btn.setFixedHeight(42)
         self.out_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.out_folder_btn.clicked.connect(self._open_output_folder)
-        footer.addWidget(self.out_folder_btn, 4)
+        footer.addWidget(self.out_folder_btn, 3)
+
+        self.reexport_btn = QPushButton("RE-EXPORT")
+        self.reexport_btn.setObjectName("secondaryBtn")
+        self.reexport_btn.setFixedHeight(42)
+        self.reexport_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reexport_btn.setToolTip(
+            "Re-run Stage 3 verification + Stage 4 synthesis + PDF export from state.db (0 API tokens)"
+        )
+        self.reexport_btn.setVisible(False)
+        self.reexport_btn.clicked.connect(self._on_reexport_clicked)
+        footer.addWidget(self.reexport_btn, 3)
 
         self.open_result_btn = QPushButton("OPEN RESULT")
         self.open_result_btn.setObjectName("primaryBtn")
@@ -2335,7 +2467,7 @@ class StudyGuideWindow(QWidget):
         self.open_result_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_result_btn.setEnabled(False)
         self.open_result_btn.clicked.connect(self._open_result)
-        footer.addWidget(self.open_result_btn, 8)
+        footer.addWidget(self.open_result_btn, 6)
         body.addLayout(footer)
 
         grip_row = QHBoxLayout()
@@ -2391,6 +2523,8 @@ class StudyGuideWindow(QWidget):
 
         if target_frame is not None:
             if event.type() == QEvent.Type.FocusIn:
+                if obj is self.prompt_edit and self.prompt_edit.isReadOnly():
+                    return super().eventFilter(obj, event)
                 target_frame.setProperty("focused", True)
                 target_frame.style().unpolish(target_frame)
                 target_frame.style().polish(target_frame)
@@ -2413,22 +2547,121 @@ class StudyGuideWindow(QWidget):
     def _free_tier_rates(self) -> bool:
         return self.in_rate_spin.value() == 0.0 and self.out_rate_spin.value() == 0.0
 
+    def _pdf_sha256(self, path: Path) -> str:
+        st = path.stat()
+        key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
+        if key not in self._sha_cache:
+            self._sha_cache[key] = sha256_file(path)
+        return self._sha_cache[key]
+
+    def _on_engine_mode_changed(self, mode: str) -> None:
+        if mode == self._engine_mode:
+            return
+        if self._worker is not None and self._worker.isRunning():
+            self.title_bar.set_mode(self._engine_mode)
+            return
+        self._engine_mode = mode
+        self._last_chunk_telemetry = None
+        self.banner.setVisible(False)
+        self._refresh_book_state()
+        self._refresh_controls()
+
     def _on_rates_changed(self) -> None:
         self.usage_card.update_view(
             self._current_state,
             self._book_pages,
+            last_chunk_telemetry=self._last_chunk_telemetry,
             free_tier_rates=self._free_tier_rates(),
+            pill_override=self._v2_pill_override if self._engine_mode == "v2" else None,
         )
 
     def _refresh_book_state(self) -> None:
+        self._last_chunk_telemetry = None
+        self._v2_run_dir = None
+        self._v2_extracted_count = 0
+        self._v2_pending_count = 0
+        self._v2_pill_override = None
+
         if not self._book_path or not self._book_valid:
-            self._current_state = default_progress_state()
+            self._current_state = (
+                empty_v2_snapshot(0).ui_state
+                if self._engine_mode == "v2"
+                else default_progress_state()
+            )
             self.usage_card.set_ledger_tooltip(None)
             self.usage_card.update_view(
-                self._current_state, 0, free_tier_rates=self._free_tier_rates()
+                self._current_state,
+                0,
+                free_tier_rates=self._free_tier_rates(),
+                pill_override=None,
             )
             self.progress_bar.setValue(0)
             self.prog_status.setText("Idle")
+            return
+
+        if self._engine_mode == "v2":
+            try:
+                sha = self._pdf_sha256(self._book_path)
+                snap = load_v2_snapshot_for_pdf(RUNS_DIR, sha, self._book_pages)
+            except Exception as exc:
+                snap = empty_v2_snapshot(self._book_pages)
+                self.banner.show_message("error", "Could not inspect Engine v2 workspace", str(exc))
+
+            self._v2_run_dir = snap.run_dir
+            self._v2_extracted_count = snap.extracted_count
+            self._v2_pending_count = len(snap.pending_pages)
+            self._v2_pill_override = snap.pill_override
+            self._current_state = snap.ui_state
+            self.usage_card.set_ledger_tooltip(
+                snap.run_dir / "state.db" if snap.run_dir else RUNS_DIR
+            )
+            self.usage_card.update_view(
+                snap.ui_state,
+                self._book_pages,
+                free_tier_rates=self._free_tier_rates(),
+                pill_override=snap.pill_override,
+            )
+
+            if snap.pdf_path is not None:
+                self._result_path = snap.pdf_path
+            elif snap.md_path is not None:
+                self._result_path = snap.md_path
+            else:
+                self._result_path = None
+
+            done = snap.extracted_count
+            run_name = snap.run_dir.name if snap.run_dir is not None else "workspace"
+            if done == 0 and not snap.failed_pages:
+                self.progress_bar.setValue(0)
+                self.prog_status.setText(f"Engine v2 ready • 0 of {self._book_pages} pages")
+            elif done == 0 and snap.failed_pages:
+                self.progress_bar.setValue(0)
+                self.prog_status.setText(
+                    f"Engine v2 • {len(snap.failed_pages)} failed page(s) pending retry"
+                )
+                self.banner.show_message(
+                    "warning",
+                    f"Loaded {run_name} — {len(snap.failed_pages)} failed page(s) to retry",
+                    f"Workspace: {snap.run_dir}\nFailed: {snap.failed_pages}",
+                    snap.run_dir,
+                )
+            elif done < self._book_pages:
+                pct = int((done / self._book_pages) * 100) if self._book_pages else 0
+                self.progress_bar.setValue(pct)
+                self.prog_status.setText(
+                    f"Engine v2 resume • {done}/{self._book_pages} extracted • {len(snap.pending_pages)} pending"
+                )
+                self.banner.show_message(
+                    "success",
+                    f"Loaded {run_name} — {done} pages cached (0 tokens wasted)",
+                    f"Workspace: {snap.run_dir}\nQA-flagged: {snap.qa_flagged_count} | Failed: {snap.failed_pages}",
+                    snap.run_dir,
+                )
+            else:
+                self.progress_bar.setValue(100)
+                self.prog_status.setText(
+                    f"All {self._book_pages}/{self._book_pages} pages extracted • Re-Export ready (0 tok)"
+                )
             return
 
         md_path, pdf_path, prog_path = self._paths_for_book(self._book_path)
@@ -2497,6 +2730,42 @@ class StudyGuideWindow(QWidget):
     def _reset_pages_keep_usage(self) -> None:
         if not self._book_path:
             return
+        if self._engine_mode == "v2":
+            if self._v2_run_dir is None:
+                return
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Reset Engine v2 Pages")
+            msg.setIcon(QMessageBox.Icon.Question)
+            msg.setText(
+                f"Reset extracted pages and records for {self._book_path.name}?\n"
+                "Telemetry & lifetime cost totals in state.db will be kept."
+            )
+            archive_cb = QCheckBox("Archive existing final_study_guide.md (.bak)")
+            archive_cb.setChecked(True)
+            msg.setCheckBox(archive_cb)
+            msg.setStandardButtons(
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+            )
+            if msg.exec() != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                reset_v2_pages_keep_usage(
+                    self._v2_run_dir,
+                    self._pdf_sha256(self._book_path),
+                    archive_md=archive_cb.isChecked(),
+                )
+            except Exception as exc:
+                self.banner.show_message("error", "Reset failed", str(exc))
+                return
+            self._refresh_book_state()
+            self._refresh_controls()
+            self.banner.show_message(
+                "success",
+                f"Reset v2 pages for {self._book_path.name} (telemetry preserved)",
+                str(self._v2_run_dir),
+                self._v2_run_dir,
+            )
+            return
         md_path, _pdf_path, prog_path = self._paths_for_book(self._book_path)
 
         msg = QMessageBox(self)
@@ -2543,6 +2812,26 @@ class StudyGuideWindow(QWidget):
 
     def _clear_all_state(self) -> None:
         if not self._book_path:
+            return
+        if self._engine_mode == "v2":
+            if self._v2_run_dir is None:
+                return
+            reply = QMessageBox.question(
+                self,
+                "Delete Engine v2 Run",
+                f"Delete the entire run workspace and token ledger:\n{self._v2_run_dir.name}?",
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                delete_v2_run_workspace(self._v2_run_dir)
+            except Exception as exc:
+                self.banner.show_message("error", "Could not delete run folder", str(exc))
+                return
+            self._result_path = None
+            self._refresh_book_state()
+            self._refresh_controls()
+            self.banner.show_message("warning", "Deleted Engine v2 run workspace.")
             return
         _md_path, _pdf_path, prog_path = self._paths_for_book(self._book_path)
         reply = QMessageBox.question(
@@ -2713,6 +3002,45 @@ class StudyGuideWindow(QWidget):
 
     # ---- Processing Pipeline ----
 
+    def _start_v2_worker(self, mode: str) -> None:
+        assert self._book_path is not None
+        self.banner.setVisible(False)
+        self.prog_status.setText(
+            "Re-verifying & synthesizing (0 tokens)..."
+            if mode == "reexport"
+            else "Opening Engine v2 workspace..."
+        )
+        self._worker = EngineWorker(
+            mode=mode,
+            secret_buf=self._secret_buf,
+            pdf_path=self._book_path,
+            pdf_sha256=self._pdf_sha256(self._book_path),
+            runs_root=RUNS_DIR,
+            converter_loader=load_md_to_pdf_converter,
+            delay_seconds=float(self.delay_spin.value()),
+            test_single_page=self.test_only_cb.isChecked(),
+            model_name=self.model_combo.currentText().strip() or DEFAULT_MODEL,
+            thinking_level=self.thinking_combo.currentText() or None,
+            media_resolution=self.media_res_combo.currentData() or DEFAULT_MEDIA_RESOLUTION,
+            input_cost_per_1m=self.in_rate_spin.value(),
+            output_cost_per_1m=self.out_rate_spin.value(),
+        )
+        self._worker.progress.connect(self._on_progress)
+        self._worker.telemetry_updated.connect(self._on_telemetry)
+        self._worker.finished_ok.connect(self._on_finished_ok)
+        self._worker.cancelled.connect(self._on_cancelled)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.finished.connect(self._on_worker_done)
+        self._refresh_controls(busy=True)
+        self._worker.start()
+
+    def _on_reexport_clicked(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            return
+        if self._engine_mode != "v2" or not self._book_valid or self._v2_extracted_count <= 0:
+            return
+        self._start_v2_worker("reexport")
+
     def _on_process_or_stop(self) -> None:
         if self._worker is not None and self._worker.isRunning():
             self._worker.request_cancel()
@@ -2722,6 +3050,10 @@ class StudyGuideWindow(QWidget):
 
         if not self._book_path or not self._book_valid:
             self.banner.show_message("error", "Select a readable, unencrypted PDF first.")
+            return
+
+        if self._engine_mode == "v2":
+            self._start_v2_worker("full")
             return
 
         prompt_text = self.prompt_edit.toPlainText().strip()
@@ -2772,14 +3104,21 @@ class StudyGuideWindow(QWidget):
 
     def _on_telemetry(self, telemetry: dict[str, Any]) -> None:
         self._current_state = telemetry["state"]
+        if "chunk_input_tokens" in telemetry:
+            self._last_chunk_telemetry = telemetry
+        if self._engine_mode == "v2":
+            self._v2_extracted_count = int(self._current_state.get("v2_extracted_count", 0))
+            self._v2_pending_count = int(self._current_state.get("v2_pending_count", 0))
+            self._v2_pill_override = self._current_state.get("v2_pill_override")
         sec = str(self._current_state.get("current_section", "") or "").strip()
         if sec:
             self.prog_status.setToolTip(f"Active section: {sec}")
         self.usage_card.update_view(
             self._current_state,
             self._book_pages,
-            last_chunk_telemetry=telemetry,
+            last_chunk_telemetry=self._last_chunk_telemetry,
             free_tier_rates=self._free_tier_rates(),
+            pill_override=self._v2_pill_override if self._engine_mode == "v2" else None,
         )
 
     def _on_finished_ok(
@@ -2793,29 +3132,55 @@ class StudyGuideWindow(QWidget):
     ) -> None:
         res = Path(result_path)
         self._result_path = res if res.is_file() else Path(md_path)
+        if self._engine_mode == "v2" and self._v2_run_dir is None and res.parent.name == "output":
+            self._v2_run_dir = res.parent.parent
         self._book_pages = total_pages
         self.progress_bar.setValue(100)
-        self.title_bar.set_pill("Up to date" if skipped else "Complete", True)
+
+        if skipped:
+            pill_lbl = (
+                "Re-exported"
+                if self._engine_mode == "v2" and self._v2_extracted_count < total_pages
+                else "Up to date"
+            )
+        elif self._engine_mode == "v2" and self._v2_extracted_count < total_pages:
+            pill_lbl = f"{self._v2_extracted_count}/{total_pages} extracted"
+        else:
+            pill_lbl = "Complete"
+        self.title_bar.set_pill(pill_lbl, True)
 
         if skipped and converted_to_pdf:
+            short = (
+                f"Re-exported PDF ({self._v2_extracted_count}/{total_pages} p.) — 0 tokens spent"
+                if self._engine_mode == "v2" and self._v2_extracted_count < total_pages
+                else f"Already complete ({total_pages}/{total_pages} p.) — 0 tokens spent"
+            )
             self.banner.show_message(
                 "success",
-                f"Already complete ({total_pages}/{total_pages} p.) — 0 tokens spent",
-                f"Output ready: {res}",
+                short,
+                notice or f"Output ready: {res}",
                 res,
             )
         elif skipped:
+            short = (
+                f"Re-exported Markdown ({self._v2_extracted_count}/{total_pages} p.) — 0 tokens spent"
+                if self._engine_mode == "v2" and self._v2_extracted_count < total_pages
+                else f"Already complete ({total_pages}/{total_pages} p.) — 0 tokens spent"
+            )
             self.banner.show_message(
                 "success",
-                f"Already complete ({total_pages}/{total_pages} p.) — 0 tokens spent",
+                short,
                 notice or f"Markdown ready: {md_path}",
                 Path(md_path),
             )
         elif converted_to_pdf:
+            detail = f"Study guide PDF: {res}\nSource Markdown: {md_path}"
+            if notice:
+                detail = f"{notice}\n\n{detail}"
             self.banner.show_message(
                 "success",
                 f"Saved {res.name}",
-                f"Study guide PDF: {res}\nSource Markdown: {md_path}",
+                detail,
                 res,
             )
         else:
@@ -2832,10 +3197,15 @@ class StudyGuideWindow(QWidget):
         target = Path(partial_md) if partial_md else None
         if target and target.is_file():
             self._result_path = target
+            label = (
+                f"Stopped safely — {self._v2_extracted_count} pages saved in state.db"
+                if self._engine_mode == "v2"
+                else f"Stopped safely — progress saved up to page {self._current_state['last_processed_page']}"
+            )
             self.banner.show_message(
                 "warning",
-                f"Stopped safely — progress saved up to page {self._current_state['last_processed_page']}",
-                f"Partial Markdown: {target}\nRe-run anytime to resume without repeating pages.",
+                label,
+                f"Current Markdown: {target}\nRe-run anytime to resume without repeating pages.",
                 target,
             )
         else:
@@ -2852,11 +3222,24 @@ class StudyGuideWindow(QWidget):
         self._refresh_controls(busy=False)
 
     def _refresh_controls(self, busy: bool = False) -> None:
+        is_v2 = self._engine_mode == "v2"
+        self.title_bar.set_mode_enabled(not busy)
         self.drop_zone.setEnabled(not busy)
         self.book_edit.setEnabled(not busy)
         self.browse_book_btn.setEnabled(not busy)
-        self.chunk_spin.setEnabled(not busy)
+        self.lbl_chunk.setEnabled((not busy) and (not is_v2))
+        self.chunk_spin.setEnabled((not busy) and (not is_v2))
+        self.chunk_spin.setToolTip(
+            "Engine v2 always extracts 1 PDF page per request"
+            if is_v2
+            else "Number of PDF pages per Gemini request"
+        )
         self.delay_spin.setEnabled(not busy)
+        self.delay_spin.setToolTip(
+            "Seconds to wait between Gemini page requests"
+            if is_v2
+            else "Seconds to wait between Gemini chunk requests"
+        )
         self.model_combo.setEnabled(not busy)
         self.thinking_combo.setEnabled(
             (not busy) and self.thinking_combo.currentText() != "off"
@@ -2865,12 +3248,36 @@ class StudyGuideWindow(QWidget):
         self.in_rate_spin.setEnabled(not busy)
         self.out_rate_spin.setEnabled(not busy)
         self.test_only_cb.setEnabled(not busy)
+        self.test_only_cb.setText(
+            "Test next single page only" if is_v2 else "Test first chunk only"
+        )
         self.fuse_btn.setEnabled(not busy)
-        self.prompt_edit.setReadOnly(busy)
-        self.load_prompt_btn.setEnabled(not busy)
-        self.reset_prompt_btn.setEnabled(not busy)
-        self.save_prompt_btn.setEnabled(not busy)
-        self.usage_card.set_controls_enabled(not busy and self._book_path is not None)
+        self.prompt_cap_lbl.setText(
+            "STUDY GUIDE PROMPT (V2 FIXED SCHEMA)" if is_v2 else "STUDY GUIDE PROMPT"
+        )
+        prompt_locked = busy or is_v2
+        self.prompt_edit.setReadOnly(prompt_locked)
+        self.prompt_edit.setCursorWidth(0 if prompt_locked else 1)
+        self.prompt_edit.setProperty("locked", prompt_locked)
+        self.prompt_edit.style().unpolish(self.prompt_edit)
+        self.prompt_edit.style().polish(self.prompt_edit)
+        self.prompt_frame.setProperty("locked", prompt_locked)
+        if prompt_locked:
+            self.prompt_frame.setProperty("focused", False)
+        self.prompt_frame.style().unpolish(self.prompt_frame)
+        self.prompt_frame.style().polish(self.prompt_frame)
+        self.load_prompt_btn.setEnabled(not prompt_locked)
+        self.reset_prompt_btn.setEnabled(not prompt_locked)
+        self.save_prompt_btn.setEnabled(not prompt_locked)
+        self.usage_card.set_controls_enabled(
+            not busy
+            and self._book_path is not None
+            and ((not is_v2) or self._v2_run_dir is not None)
+        )
+        self.reexport_btn.setVisible(is_v2)
+        self.reexport_btn.setEnabled(
+            is_v2 and (not busy) and self._book_valid and self._v2_extracted_count > 0
+        )
 
         if busy:
             self.process_btn.setObjectName("stopBtn")
@@ -2894,6 +3301,15 @@ class StudyGuideWindow(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._result_path)))
 
     def _open_output_folder(self) -> None:
+        if self._engine_mode == "v2":
+            target = (
+                (self._v2_run_dir / "output")
+                if self._v2_run_dir and (self._v2_run_dir / "output").is_dir()
+                else (self._v2_run_dir if self._v2_run_dir else RUNS_DIR)
+            )
+            target.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+            return
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(OUTPUT_DIR)))
 

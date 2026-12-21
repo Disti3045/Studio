@@ -906,50 +906,63 @@ figure.fig-single img {{
 
 /* 2+ consecutive images grouped into one horizontal row */
 .fig-row {{
-  display: table;
-  table-layout: fixed;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 3mm;
+  align-items: stretch;
   width: 100%;
   margin: 0.7em 0 0.85em 0;
   break-inside: avoid;
   page-break-inside: avoid;
 }}
 
+.fig-row.fig-count-2 {{
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}}
+
+.fig-row.fig-count-4 {{
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}}
+
 .fig-row .fig-cell {{
-  display: table-cell;
-  vertical-align: middle;
-  text-align: center;
-  padding: 0 1.5mm;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
 }}
 
 .fig-row .fig-cell img {{
   max-width: 100%;
-  max-height: 70mm;
+  max-height: 58mm;
   width: auto;
   height: auto;
-  margin: 0 auto;
+  margin: auto 0;
   object-fit: contain;
 }}
 
 .fig-row.fig-count-2 .fig-cell img {{
-  max-height: 82mm;
+  max-height: 68mm;
 }}
 
 .fig-row.fig-count-3 .fig-cell img {{
-  max-height: 70mm;
+  max-height: 58mm;
 }}
 
 .fig-row.fig-count-4 .fig-cell img {{
-  max-height: 55mm;
+  max-height: 48mm;
 }}
 
 figure.fig-single figcaption,
 .fig-row .fig-cell figcaption {{
-  margin-top: 1.8mm;
+  margin-top: 2mm;
   font-size: 8pt;
   line-height: 1.25;
   color: var(--ink-soft);
   text-align: center;
 }}
+
 
 /* Fallback for ungrouped images (removed break-after: avoid chaining) */
 p:has(> img) {{
