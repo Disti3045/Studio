@@ -637,7 +637,7 @@ def verify_run(
     pages: list[int] | None = None,
     crop_images: bool = True,
     force_recrop: bool = False,
-    asset_dpi: int = 300,
+    asset_dpi: int = 150,
     clear_existing: bool = True,
 ) -> VerifyResult:
     """Run deterministic Stage 3 verification and crop active image_ref assets to assets/."""
