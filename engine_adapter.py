@@ -526,8 +526,10 @@ class EngineWorker(QThread):
                 else:
                     targets = pending[:1] if self._test_single_page else pending
                     api_key = self._secret_buf.reveal_once()
+                    import hashlib; print("[KEY DEBUG] len=", len(api_key), "sha256[:8]=", hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8])  # TEMP DEBUG: delete after verifying
                     client = GoogleGenAIClient(api_key=api_key)
                     made_api_call_prev = False
+                    consecutive_429 = 0
 
                     for idx, page_num in enumerate(targets, start=1):
                         if self._cancel_event.is_set():
@@ -577,6 +579,83 @@ class EngineWorker(QThread):
                         if ext_res.cancelled or self._cancel_event.is_set():
                             self.cancelled.emit(self._existing_md_str(active_ws))
                             return
+
+                        if getattr(ext_res, "quota_exhausted", False):
+                            msg = (
+                                getattr(ext_res, "quota_message", "")
+                                or "Gemini API quota exhausted — paused cleanly for resume."
+                            )
+                            active_ws.set_status(RunStatus.PAUSED, active_phase="quota_exhausted")
+                            self.failed.emit(redact_secret(msg, api_key))
+                            return
+
+                        if ext_res.failed_pages:
+                            failed_rec = active_ws.get_page(page_num)
+                            err_txt = (failed_rec.last_error or "") if failed_rec else ""
+                            err_low = err_txt.lower()
+
+                            if any(
+                                tok in err_low
+                                for tok in (
+                                    "api_key_invalid",
+                                    "api key not valid",
+                                    "api key expired",
+                                    "api key not found",
+                                    "unauthenticated",
+                                    "permission_denied",
+                                    "401 unauthorized",
+                                    "403 forbidden",
+                                )
+                            ):
+                                active_ws.set_status(RunStatus.PAUSED, active_phase="auth_error")
+                                self.failed.emit(
+                                    redact_secret(
+                                        f"API key rejected on page {page_num} — stopped immediately. {err_txt}",
+                                        api_key,
+                                    )
+                                )
+                                return
+
+                            is_429 = any(
+                                tok in err_low
+                                for tok in ("429", "resource_exhausted", "too many requests")
+                            )
+                            is_daily = any(
+                                tok in err_low
+                                for tok in (
+                                    "perday",
+                                    "per_day",
+                                    "requestsperday",
+                                    "daily limit",
+                                    "daily quota",
+                                )
+                            )
+                            if is_429 and is_daily:
+                                active_ws.set_status(RunStatus.PAUSED, active_phase="quota_exhausted")
+                                self.failed.emit(
+                                    redact_secret(
+                                        f"Daily Gemini API quota (RPD) exhausted on page {page_num} — paused cleanly for resume.",
+                                        api_key,
+                                    )
+                                )
+                                return
+
+                            if is_429:
+                                consecutive_429 += 1
+                                if consecutive_429 >= 3:
+                                    active_ws.set_status(RunStatus.PAUSED, active_phase="quota_exhausted")
+                                    self.failed.emit(
+                                        redact_secret(
+                                            f"Stopped after {consecutive_429} consecutive 429 rate-limit/quota failures "
+                                            f"(last: page {page_num}) — resume once limits reset.",
+                                            api_key,
+                                        )
+                                    )
+                                    return
+                            else:
+                                consecutive_429 = 0
+                        elif ext_res.processed_pages > 0:
+                            consecutive_429 = 0
 
                     api_key = ""
                     client = None
